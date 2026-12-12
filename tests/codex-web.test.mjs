@@ -12,7 +12,7 @@ const {
   responsesEndpoint,
 } = await import("../lib/codex-web.ts");
 const { default: registerCodexWeb, resultText, agyResultText } = await import("../extensions/codex-web.ts");
-const { clearRemoteCliProxyCache } = await import("../lib/cli-proxy-auth.ts");
+const { clearRemoteCliProxyCache } = await import("../lib/cpa/accounts.ts");
 const { REMOTE, remoteCliProxyFetch } = await import("./fixtures/remote-cli-proxy.mjs");
 
 // Keep the host's remote CLIProxyAPI config from leaking into tests that read process.env.

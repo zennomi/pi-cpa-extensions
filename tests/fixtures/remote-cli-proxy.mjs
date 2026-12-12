@@ -1,4 +1,4 @@
-// In-memory fake of the CLIProxyAPI Management API endpoints used by lib/cli-proxy-auth.ts.
+// In-memory fake of the CLIProxyAPI Management API endpoints used by lib/cpa/accounts.ts.
 export const REMOTE = { baseUrl: "https://cpa.example.test", managementKey: "mgt-secret-key" };
 
 /**

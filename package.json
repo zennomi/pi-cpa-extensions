@@ -24,7 +24,7 @@
   "files": [
     "extensions/codex-web.ts",
     "lib/agy-web.ts",
-    "lib/cli-proxy-auth.ts",
+    "lib/cpa/",
     "lib/codex-web.ts",
     "lib/web-search.ts",
     "README.md",
@@ -34,7 +34,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/cli-proxy-auth.test.mjs tests/agy-web.test.mjs tests/codex-web.test.mjs tests/web-search.test.mjs",
+    "test": "node --test --import ./tests/helpers/hermetic-env.mjs \"tests/**/*.test.mjs\"",
     "ci": "npm run typecheck && npm test && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },

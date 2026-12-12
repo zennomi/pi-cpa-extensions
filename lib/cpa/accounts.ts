@@ -1,8 +1,23 @@
+/**
+ * Read-only access to CLIProxyAPI OAuth token accounts (Codex, Antigravity) for extensions that call
+ * upstream APIs directly. Accounts come from the remote Management API when the resolved CPA connection
+ * is a non-loopback proxy with a scoped management key, otherwise from the local auth directory.
+ * Tokens are never refreshed or written back: CLIProxyAPI owns rotation.
+ */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { cpaAuthDir, normalizeBaseUrl, resolveCpaConnection } from "./config.ts";
+import {
+  CpaHttpError,
+  authFileDownloadPath,
+  downloadAuthFile,
+  listAuthFiles,
+  managementUrl,
+  type CpaFetch,
+} from "./management.ts";
+import { expandHome, isRecord, nonEmptyString } from "./util.ts";
 
 export type CliProxyAccountType = "codex" | "antigravity";
 
@@ -28,13 +43,13 @@ export interface CliProxyRemoteConfig {
   managementKey: string;
 }
 
-export type CliProxyFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+export type CliProxyFetch = CpaFetch;
 
 export interface CliProxyAuthOptions {
   dir?: string | null;
   env?: NodeJS.ProcessEnv;
   now?: number;
-  /** Remote CLIProxyAPI management config; `null` disables remote, `undefined` reads env. */
+  /** Remote CLIProxyAPI management config; `null` disables remote, `undefined` uses the shared resolver. */
   remote?: CliProxyRemoteConfig | null;
   fetchImpl?: CliProxyFetch;
   signal?: AbortSignal;
@@ -44,36 +59,13 @@ const EXPIRY_MARGIN_MS = 60_000;
 const REMOTE_CACHE_TTL_MS = 5 * 60_000;
 const REMOTE_TIMEOUT_MS = 15_000;
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function nonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-export function expandHome(value: string): string {
-  if (value === "~") return homedir();
-  if (value.startsWith("~/")) return join(homedir(), value.slice(2));
-  return value;
-}
-
-export function cliProxyAuthDir(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (Object.prototype.hasOwnProperty.call(env, "CLI_PROXY_API_AUTH_DIR") && env.CLI_PROXY_API_AUTH_DIR !== undefined) {
-    const trimmed = env.CLI_PROXY_API_AUTH_DIR.trim();
-    if (!trimmed) return undefined;
-    return resolve(expandHome(trimmed));
-  }
-  return resolve(join(homedir(), ".cli-proxy-api"));
-}
-
 function resolveDir(options: CliProxyAuthOptions = {}): string | undefined {
   if ("dir" in options && options.dir !== undefined) {
     if (options.dir === null) return undefined;
     const trimmed = options.dir.trim();
     return trimmed ? resolve(expandHome(trimmed)) : undefined;
   }
-  return cliProxyAuthDir(options.env);
+  return cpaAuthDir(options.env);
 }
 
 function expiryOf(doc: Record<string, unknown>): number | undefined {
@@ -154,44 +146,27 @@ function sortJsonFilenames(entries: string[]): string[] {
     .sort(compareCodeUnits);
 }
 
-/** Normalizes a CLIProxyAPI base URL, accepting the Management UI URL (`…/management.html#/`) too. */
-export function normalizeCliProxyUrl(raw: string): string {
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    throw new Error("CLI_PROXY_API_URL must be an absolute http(s) URL");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("CLI_PROXY_API_URL must be an absolute http(s) URL");
-  }
-  let path = url.pathname.replace(/\/+$/, "");
-  path = path.replace(/\/management\.html$/i, "").replace(/\/+$/, "");
-  path = path.replace(/\/v0\/management$/i, "").replace(/\/+$/, "");
-  return `${url.origin}${path}`;
-}
-
-/** Raw (unvalidated) remote config from env; present only when both URL and management key are set. */
-function remoteConfigFromEnv(env: NodeJS.ProcessEnv): CliProxyRemoteConfig | undefined {
-  const baseUrl = env.CLI_PROXY_API_URL?.trim();
-  const managementKey = env.CLI_PROXY_API_MANAGEMENT_KEY?.trim();
-  return baseUrl && managementKey ? { baseUrl, managementKey } : undefined;
-}
-
 function normalizeRemoteConfig(remote: CliProxyRemoteConfig): CliProxyRemoteConfig {
-  return { baseUrl: normalizeCliProxyUrl(remote.baseUrl), managementKey: remote.managementKey.trim() };
+  const baseUrl = normalizeBaseUrl(remote.baseUrl);
+  if (!baseUrl) throw new Error("CLIProxyAPI base URL must be an absolute http(s) URL");
+  return { baseUrl, managementKey: remote.managementKey.trim() };
 }
 
-/** Remote CLIProxyAPI config from env; enabled only when both URL and management key are set. */
+/**
+ * Remote config from the shared CPA resolver: only a non-loopback proxy with a management key scoped
+ * to it is remote. Loopback proxies share this machine's auth directory, which is read directly.
+ */
 export function cliProxyRemoteConfig(env: NodeJS.ProcessEnv = process.env): CliProxyRemoteConfig | undefined {
-  const remote = remoteConfigFromEnv(env);
-  return remote && normalizeRemoteConfig(remote);
+  const connection = resolveCpaConnection(env);
+  return !connection.loopback && connection.managementKey
+    ? { baseUrl: connection.baseUrl, managementKey: connection.managementKey }
+    : undefined;
 }
 
-/** Whether account loading uses a remote CLIProxyAPI instead of the local directory (URL not validated). */
+/** Whether account loading uses a remote CLIProxyAPI instead of the local directory. */
 export function isCliProxyRemoteConfigured(options: Pick<CliProxyAuthOptions, "remote" | "env"> = {}): boolean {
   if (options.remote !== undefined) return options.remote !== null;
-  return remoteConfigFromEnv(options.env ?? process.env) !== undefined;
+  return cliProxyRemoteConfig(options.env ?? process.env) !== undefined;
 }
 
 function resolveRemote(options: CliProxyAuthOptions): CliProxyRemoteConfig | undefined {
@@ -216,7 +191,8 @@ export function clearRemoteCliProxyCache(): void {
   remoteCache.clear();
 }
 
-function fetchFailureReason(error: unknown): string {
+function failureReason(error: unknown): string {
+  if (error instanceof CpaHttpError) return `HTTP ${error.status}`;
   if (error instanceof Error) {
     if (error.name === "TimeoutError") return "timeout";
     const cause = (error as { cause?: unknown }).cause;
@@ -227,56 +203,28 @@ function fetchFailureReason(error: unknown): string {
   return String(error);
 }
 
-function managementUrl(remote: CliProxyRemoteConfig, path: string): string {
-  return `${remote.baseUrl}/v0/management/${path}`;
-}
-
-async function managementGet(
-  remote: CliProxyRemoteConfig,
-  path: string,
-  fetchImpl: CliProxyFetch,
-  signal: AbortSignal | undefined,
-): Promise<Response> {
-  const timeout = AbortSignal.timeout(REMOTE_TIMEOUT_MS);
-  let response: Response;
+/** Runs a management call, rewording failures without ever including the management key. */
+async function management<T>(call: () => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   try {
-    response = await fetchImpl(managementUrl(remote, path), {
-      method: "GET",
-      headers: { accept: "application/json", authorization: `Bearer ${remote.managementKey}` },
-      redirect: "error",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    return await call();
   } catch (error) {
     if (signal?.aborted) throw error;
-    throw new Error(`CLIProxyAPI management request failed (${fetchFailureReason(error)})`);
+    throw new Error(`CLIProxyAPI management request failed (${failureReason(error)})`);
   }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(`CLIProxyAPI management request failed (HTTP ${response.status})`);
-  }
-  return response;
 }
 
 async function fetchRemoteAccounts(
   remote: CliProxyRemoteConfig,
   type: CliProxyAccountType,
-  fetchImpl: CliProxyFetch,
+  fetchImpl: CliProxyFetch | undefined,
   signal: AbortSignal | undefined,
   now: number,
 ): Promise<CliProxyAccount[]> {
-  const listResponse = await managementGet(remote, "auth-files", fetchImpl, signal);
-  let listed: unknown;
-  try {
-    listed = await listResponse.json();
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    throw new Error("CLIProxyAPI management request failed (invalid JSON)");
-  }
-  const files = Array.isArray(listed) ? listed : isRecord(listed) ? listed.files : undefined;
-  if (!Array.isArray(files)) throw new Error("CLIProxyAPI management request failed (unexpected auth-files response)");
+  const { baseUrl, managementKey } = remote;
+  const request = { fetchImpl, signal, timeoutMs: REMOTE_TIMEOUT_MS };
+  const files = await management(() => listAuthFiles(baseUrl, managementKey, request), signal);
 
   const names = files
-    .filter((entry): entry is Record<string, unknown> => isRecord(entry))
     .filter((entry) => (entry.type ?? entry.provider) === type)
     .filter((entry) => entry.disabled !== true && entry.unavailable !== true)
     .map((entry) => entry.name)
@@ -285,10 +233,8 @@ async function fetchRemoteAccounts(
   const sortedNames = [...new Set(names)].sort(compareCodeUnits);
 
   const downloads = await Promise.allSettled(sortedNames.map(async (name) => {
-    const path = `auth-files/download?name=${encodeURIComponent(name)}`;
-    const response = await managementGet(remote, path, fetchImpl, signal);
-    const raw = await response.text();
-    return parseAccountDocument(raw, type, name, managementUrl(remote, path), now, "remote");
+    const raw = await downloadAuthFile(baseUrl, managementKey, name, request);
+    return parseAccountDocument(raw, type, name, managementUrl(baseUrl, authFileDownloadPath(name)), now, "remote");
   }));
   if (signal?.aborted) throw signal.reason ?? new Error("aborted");
 
@@ -312,9 +258,7 @@ async function loadRemoteCliProxyAccounts(
     return cached.accounts.filter((account) => !isExpiredAt(account.expiresAt, now));
   }
 
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch?.bind(globalThis);
-  if (!fetchImpl) throw new Error("This runtime does not provide fetch");
-  const accounts = await fetchRemoteAccounts(remote, type, fetchImpl, options.signal, now);
+  const accounts = await fetchRemoteAccounts(remote, type, options.fetchImpl, options.signal, now);
   remoteCache.set(key, { fetchedAt: now, accounts });
   return [...accounts];
 }
@@ -347,8 +291,8 @@ export async function reloadRemoteCliProxyAccount(
 }
 
 /**
- * Loads active accounts of `type`. When a remote CLIProxyAPI is configured (CLI_PROXY_API_URL +
- * CLI_PROXY_API_MANAGEMENT_KEY) it replaces the local directory; remote failures throw.
+ * Loads active accounts of `type`. A remote CLIProxyAPI (non-loopback base URL with a scoped management
+ * key) replaces the local directory; remote failures throw.
  */
 export async function loadCliProxyAccounts(
   type: CliProxyAccountType,

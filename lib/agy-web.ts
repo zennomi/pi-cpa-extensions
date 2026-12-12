@@ -1,11 +1,11 @@
 import {
   isCliProxyRemoteConfigured,
-  isRecord,
   loadCliProxyAccounts,
   reloadRemoteCliProxyAccount,
   type CliProxyAccount,
   type CliProxyRemoteConfig,
-} from "./cli-proxy-auth.ts";
+} from "./cpa/accounts.ts";
+import { isRecord } from "./cpa/util.ts";
 
 // Antigravity's observed Cloud Code wire format (not a public, versioned API).
 const ENDPOINT = "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent";

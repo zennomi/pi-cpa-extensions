@@ -3,15 +3,13 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  expandHome,
   isCliProxyRemoteConfigured,
-  isRecord,
   loadCliProxyAccounts,
-  nonEmptyString,
   reloadRemoteCliProxyAccount,
   type CliProxyAccount,
   type CliProxyRemoteConfig,
-} from "./cli-proxy-auth.ts";
+} from "./cpa/accounts.ts";
+import { expandHome, isRecord, nonEmptyString } from "./cpa/util.ts";
 
 export interface WebSearchOperation {
   q: string;

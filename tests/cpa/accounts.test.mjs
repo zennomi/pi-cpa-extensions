@@ -5,18 +5,14 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   clearRemoteCliProxyCache,
-  cliProxyAuthDir,
   cliProxyRemoteConfig,
   hasActiveCliProxyAccount,
+  isCliProxyRemoteConfigured,
   loadCliProxyAccounts,
-  normalizeCliProxyUrl,
   reloadRemoteCliProxyAccount,
-} from "../lib/cli-proxy-auth.ts";
-import { REMOTE, remoteCliProxyFetch } from "./fixtures/remote-cli-proxy.mjs";
-
-// Keep the host's remote CLIProxyAPI config from leaking into local-directory tests.
-delete process.env.CLI_PROXY_API_URL;
-delete process.env.CLI_PROXY_API_MANAGEMENT_KEY;
+} from "../../lib/cpa/accounts.ts";
+import { cpaAuthDir } from "../../lib/cpa/config.ts";
+import { REMOTE, remoteCliProxyFetch } from "../fixtures/remote-cli-proxy.mjs";
 
 async function withTempDir(files, callback) {
   const dir = await mkdtemp(join(tmpdir(), "pi-cli-proxy-auth-"));
@@ -146,9 +142,11 @@ test("filters disabled, expired, wrong type, incomplete, lock, and broken files;
   );
 });
 
-test("empty CLI_PROXY_API_AUTH_DIR disables loading and missing directory returns empty", async () => {
-  assert.equal(cliProxyAuthDir({ CLI_PROXY_API_AUTH_DIR: "" }), undefined);
-  assert.equal(cliProxyAuthDir({ CLI_PROXY_API_AUTH_DIR: "   " }), undefined);
+test("empty CLIPROXYAPI_AUTH_DIR (or legacy CLI_PROXY_API_AUTH_DIR) disables loading; missing directory returns empty", async () => {
+  assert.equal(cpaAuthDir({ CLI_PROXY_API_AUTH_DIR: "" }), undefined);
+  assert.equal(cpaAuthDir({ CLI_PROXY_API_AUTH_DIR: "   " }), undefined);
+  assert.equal(cpaAuthDir({ CLIPROXYAPI_AUTH_DIR: "" }), undefined);
+  assert.deepEqual(await loadCliProxyAccounts("codex", { env: { CLIPROXYAPI_AUTH_DIR: "" } }), []);
 
   assert.deepEqual(await loadCliProxyAccounts("codex", { env: { CLI_PROXY_API_AUTH_DIR: "" } }), []);
   assert.equal(hasActiveCliProxyAccount("antigravity", { env: { CLI_PROXY_API_AUTH_DIR: "" } }), false);
@@ -158,27 +156,50 @@ test("empty CLI_PROXY_API_AUTH_DIR disables loading and missing directory return
   assert.equal(hasActiveCliProxyAccount("codex", { dir: missingDir }), false);
 });
 
-test("normalizes remote CLIProxyAPI URLs and requires both URL and management key", () => {
-  for (const raw of [
-    "http://52.0.0.1:8173",
-    "http://52.0.0.1:8173/",
-    " http://52.0.0.1:8173/management.html#/ ",
-    "http://52.0.0.1:8173/management.html?x=1#/auth",
-    "http://52.0.0.1:8173/v0/management/",
-  ]) {
-    assert.equal(normalizeCliProxyUrl(raw), "http://52.0.0.1:8173");
-  }
-  assert.equal(normalizeCliProxyUrl("https://host.test/cpa/management.html"), "https://host.test/cpa");
-  assert.throws(() => normalizeCliProxyUrl("ftp://host.test"), /http\(s\) URL/);
-  assert.throws(() => normalizeCliProxyUrl("not a url"), /http\(s\) URL/);
-
-  assert.equal(cliProxyRemoteConfig({}), undefined);
-  assert.equal(cliProxyRemoteConfig({ CLI_PROXY_API_URL: "http://h.test" }), undefined);
+test("remote config comes from the shared resolver: non-loopback base with a scoped key only", () => {
+  assert.equal(cliProxyRemoteConfig({}), undefined, "default loopback proxy reads the local directory");
+  assert.equal(cliProxyRemoteConfig({ CLI_PROXY_API_URL: "http://h.test" }), undefined, "remote without a key");
   assert.equal(cliProxyRemoteConfig({ CLI_PROXY_API_URL: " ", CLI_PROXY_API_MANAGEMENT_KEY: "k" }), undefined);
+  assert.equal(
+    cliProxyRemoteConfig({ CLI_PROXY_API_URL: "http://127.0.0.1:8317", CLI_PROXY_API_MANAGEMENT_KEY: "k" }),
+    undefined,
+    "a loopback proxy shares this machine's auth directory",
+  );
   assert.deepEqual(
     cliProxyRemoteConfig({ CLI_PROXY_API_URL: "http://h.test/management.html#/", CLI_PROXY_API_MANAGEMENT_KEY: " k " }),
     { baseUrl: "http://h.test", managementKey: "k" },
   );
+  assert.deepEqual(
+    cliProxyRemoteConfig({
+      CLIPROXYAPI_BASE_URL: "https://canonical.test/v1",
+      CLIPROXYAPI_MANAGEMENT_KEY: "canonical-key",
+      CLI_PROXY_API_URL: "https://legacy.test",
+      CLI_PROXY_API_MANAGEMENT_KEY: "legacy-key",
+    }),
+    { baseUrl: "https://canonical.test", managementKey: "canonical-key" },
+    "canonical names win over legacy aliases",
+  );
+  assert.equal(isCliProxyRemoteConfigured({ env: {} }), false);
+  assert.equal(isCliProxyRemoteConfigured({ env: {}, remote: REMOTE }), true);
+  assert.equal(isCliProxyRemoteConfigured({ env: { CLI_PROXY_API_URL: "https://h.test", CLI_PROXY_API_MANAGEMENT_KEY: "k" }, remote: null }), false);
+});
+
+test("remote config from cliproxyapi-quota.json applies only when it declares the host with its key", async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), "pi-cpa-agent-"));
+  try {
+    const env = { PI_AGENT_DIR: agentDir };
+    await writeFile(join(agentDir, "cliproxyapi-quota.json"), JSON.stringify({ managementKey: "bare-key" }));
+    await writeFile(join(agentDir, "cliproxyapi.json"), JSON.stringify({ baseUrl: "https://provider.test/v1" }));
+    assert.equal(cliProxyRemoteConfig(env), undefined, "a bare JSON key is never sent to the provider's remote host");
+
+    await writeFile(
+      join(agentDir, "cliproxyapi-quota.json"),
+      JSON.stringify({ baseUrl: "https://quota.test/management.html#/", managementKey: "json-key" }),
+    );
+    assert.deepEqual(cliProxyRemoteConfig(env), { baseUrl: "https://quota.test", managementKey: "json-key" });
+  } finally {
+    await rm(agentDir, { recursive: true, force: true });
+  }
 });
 
 test("loads remote accounts: filters type/disabled/unavailable, skips failed downloads and expired tokens", async () => {
@@ -258,12 +279,19 @@ test("remote management failures throw without leaking the management key", asyn
     /invalid JSON/,
   );
   await assert.rejects(
-    loadCliProxyAccounts("codex", { env: { CLI_PROXY_API_URL: "ftp://x", CLI_PROXY_API_MANAGEMENT_KEY: "k" } }),
-    /CLI_PROXY_API_URL/,
+    loadCliProxyAccounts("codex", { remote: { baseUrl: "ftp://x", managementKey: "k" } }),
+    /absolute http\(s\) URL/,
+  );
+  // An invalid env URL falls through to the next source (here: the default loopback proxy → local dir).
+  assert.deepEqual(
+    await loadCliProxyAccounts("codex", {
+      env: { CLI_PROXY_API_URL: "ftp://x", CLI_PROXY_API_MANAGEMENT_KEY: "k", CLIPROXYAPI_AUTH_DIR: "" },
+    }),
+    [],
   );
 });
 
-test("remote config from env replaces the local directory", async () => {
+test("remote config from env replaces the local directory; loopback keeps it", async () => {
   clearRemoteCliProxyCache();
   await withTempDir(
     { "codex-local.json": { type: "codex", access_token: "tok-local", account_id: "acc-local" } },
@@ -281,6 +309,18 @@ test("remote config from env replaces the local directory", async () => {
 
       const local = await loadCliProxyAccounts("codex", { env, remote: null });
       assert.deepEqual(local.map((account) => [account.source, account.accessToken]), [["local", "tok-local"]]);
+
+      const canonical = await loadCliProxyAccounts("codex", {
+        env: { CLIPROXYAPI_AUTH_DIR: dir, CLIPROXYAPI_BASE_URL: REMOTE.baseUrl, CLIPROXYAPI_MANAGEMENT_KEY: REMOTE.managementKey },
+        fetchImpl: fake.fetchImpl,
+      });
+      assert.deepEqual(canonical.map((account) => [account.source, account.accessToken]), [["remote", "tok-remote"]]);
+
+      const loopback = await loadCliProxyAccounts("codex", {
+        env: { CLIPROXYAPI_AUTH_DIR: dir, CLIPROXYAPI_BASE_URL: "http://localhost:8317", CLIPROXYAPI_MANAGEMENT_KEY: "k" },
+        fetchImpl: fake.fetchImpl,
+      });
+      assert.deepEqual(loopback.map((account) => [account.source, account.accessToken]), [["local", "tok-local"]]);
     },
   );
 });

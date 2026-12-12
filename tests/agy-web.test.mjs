@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { agyPrompt, searchAgyWeb } from "../lib/agy-web.ts";
-import { clearRemoteCliProxyCache } from "../lib/cli-proxy-auth.ts";
+import { clearRemoteCliProxyCache } from "../lib/cpa/accounts.ts";
 import { REMOTE, remoteCliProxyFetch } from "./fixtures/remote-cli-proxy.mjs";
 
 const env = {
