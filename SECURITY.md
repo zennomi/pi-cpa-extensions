@@ -2,19 +2,42 @@
 
 ## Supported versions
 
-Only the latest published version receives security fixes.
+Only the latest version receives security fixes.
 
 ## Reporting a vulnerability
 
-Open a private security advisory on GitHub, or contact the maintainer by the preferred channel listed in the repository profile.
+Open a private security advisory on GitHub (`zennomi/pi-cpa-extensions`).
 
 Please include:
 
-- Affected version
+- Affected version or commit
 - Impact
 - Reproduction steps
 - Suggested fix, if known
 
+## Credential handling
+
+These extensions handle powerful credentials. The rules they follow:
+
+- **Management keys** (`CLIPROXYAPI_MANAGEMENT_KEY`, `managementKey`, the EasyCLIProxyAPI GUI key) grant access
+  to every OAuth token held by a CLIProxyAPI. They are only read at runtime, never written, logged, or included
+  in error messages.
+- **Key scoping**: the GUI `config.toml` key is sent only to loopback proxies. A `managementKey` in
+  `~/.pi/agent/cliproxyapi-quota.json` reaches a remote host only when the same file declares that host
+  as `baseUrl`.
+- **No redirects**: management requests use `redirect: "error"`, so a key is never replayed to another location.
+- **OAuth tokens**: web search uses CLIProxyAPI tokens read-only (local files or the Management API download) and
+  never refreshes or modifies them. Quota never sees OAuth tokens: upstream usage calls go through
+  `POST /v0/management/api-call`, and the proxy injects the token.
+- **Persisted state**: the quota cache (`~/.pi/agent/cache/cliproxyapi-quota/`, dirs 0700 / files 0600) stores
+  normalized quota data and allowlisted routing metadata only, keyed by a hash of the management key.
+- **Codex `auth.json`**: web search may refresh and rewrite this file after a 401 (it is the Codex CLI's own
+  credential store). Keep it private.
+
+Reach a remote Management API over HTTPS or a private tunnel (SSH, WireGuard, Tailscale), never over plain
+HTTP on the public internet. Keep keys out of shell history and committed files.
+
 ## Pi package security note
 
-Pi packages can execute code with local user permissions. Review installed packages and avoid running untrusted extensions.
+Pi packages can execute code with your local user permissions. Review installed packages and avoid running
+untrusted extensions.

@@ -1,29 +1,37 @@
 {
-  "name": "pi-codex-web",
+  "name": "pi-cpa-extensions",
   "version": "0.1.0",
-  "description": "Native Pi tools backed by Codex's Responses API web search.",
+  "description": "Pi extensions for CLIProxyAPI (CPA): AI web search (Codex + Antigravity) and subscription quota viewer, on one shared CPA connection.",
   "type": "module",
   "private": false,
   "license": "MIT",
   "author": "zennomi",
   "keywords": [
     "pi-package",
+    "pi-extension",
     "pi",
-    "typescript",
+    "cliproxyapi",
+    "cpa",
+    "quota",
+    "web-search",
     "codex",
-    "web-search"
+    "antigravity"
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/zennomi/pi-codex-web"
+    "url": "git+https://github.com/zennomi/pi-cpa-extensions.git"
   },
   "bugs": {
-    "url": "https://github.com/zennomi/pi-codex-web/issues"
+    "url": "https://github.com/zennomi/pi-cpa-extensions/issues"
   },
-  "homepage": "https://github.com/zennomi/pi-codex-web#readme",
+  "homepage": "https://github.com/zennomi/pi-cpa-extensions#readme",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "files": [
     "extensions/",
     "lib/",
+    "docs/",
     "README.md",
     "LICENSE",
     "SECURITY.md",
@@ -32,6 +40,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test --import ./tests/helpers/hermetic-env.mjs \"tests/**/*.test.mjs\"",
+    "smoke:quota": "node scripts/quota-smoke.mjs",
     "ci": "npm run typecheck && npm test && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
@@ -42,8 +51,6 @@
     ]
   },
   "peerDependencies": {
-    "@earendil-works/pi-agent-core": "*",
-    "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
     "typebox": "*"
@@ -52,8 +59,6 @@
     "protobufjs": ">=7.6.3 <8.0.0"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.2.0",
-    "@earendil-works/pi-ai": "1.2.0",
     "@earendil-works/pi-coding-agent": "1.2.0",
     "@earendil-works/pi-tui": "1.2.0",
     "@types/node": "^26.6.4",

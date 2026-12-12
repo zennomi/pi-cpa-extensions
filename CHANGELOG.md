@@ -4,6 +4,18 @@ This project follows semantic versioning.
 
 ## Unreleased
 
+### pi-cpa-extensions (package rename and quota merge)
+
+- **BREAKING**: Renamed the package from `pi-codex-web` to `pi-cpa-extensions` (repository `zennomi/pi-cpa-extensions`). It now ships two extensions: `extensions/web-search` (`ai_web_search`) and `extensions/quota` (`/quota`, `Ctrl+Shift+Q`, footer meters).
+- Added the quota extension, imported from `pi-cliproxyapi-quota` 0.2.7 and split into `lib/quota/*` modules (one adapter per provider). Behavior, command and shortcut names, the cache directory (`~/.pi/agent/cache/cliproxyapi-quota/`) and 429 cooldown state are unchanged.
+- Added the shared CPA core `lib/cpa/` (connection resolver, management API client, token accounts) used by every extension.
+- Canonical env names are now `CLIPROXYAPI_BASE_URL`, `CLIPROXYAPI_MANAGEMENT_KEY` and `CLIPROXYAPI_AUTH_DIR`. The legacy `CLI_PROXY_API_URL`, `CLI_PROXY_API_MANAGEMENT_KEY` and `CLI_PROXY_API_AUTH_DIR` still work as aliases (the canonical name wins), now for quota as well.
+- **Behavior change (web search)**: remote account loading follows the shared resolver. A non-loopback base URL with a management key scoped to it (from env, or `baseUrl` + `managementKey` in `~/.pi/agent/cliproxyapi-quota.json`) loads accounts through the Management API. A loopback URL, even with a key, reads the local auth directory. An invalid URL now falls through to the next source instead of failing.
+- **Behavior change (quota)**: management requests refuse HTTP redirects, and invalid JSON from the management API reports `invalid JSON response`.
+- Removed the leftovers of the `pi-extension-template` scaffold (example extensions, scaffold CLI, template docs, scripts and workflows) and the unused `@earendil-works/pi-ai` / `pi-agent-core` peer dependencies.
+
+### Web search
+
 - **BREAKING**: Renamed `search_query` to `ai_web_search` and removed the `open` and `find_in_page` tools.
 - Prioritized active accounts from `~/.cli-proxy-api/` (configurable via `CLI_PROXY_API_AUTH_DIR`) with sequential failover on HTTP 401/403/429 before falling back to `~/.codex/auth.json` or Antigravity env vars.
 - Added remote CLIProxyAPI support: set `CLI_PROXY_API_URL` and `CLI_PROXY_API_MANAGEMENT_KEY` to load Codex/Antigravity accounts through the Management API instead of the local directory (5-minute in-memory cache, one re-download and retry on upstream HTTP 401).
