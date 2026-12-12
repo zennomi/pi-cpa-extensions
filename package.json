@@ -37,7 +37,8 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/web-search/index.ts"
+      "./extensions/web-search/index.ts",
+      "./extensions/quota/index.ts"
     ]
   },
   "peerDependencies": {
