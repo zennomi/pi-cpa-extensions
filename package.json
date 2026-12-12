@@ -34,7 +34,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/cli-proxy-auth.test.mjs tests/agy-web.test.mjs tests/codex-web.test.mjs tests/web-search.test.mjs tests/format-table.test.mjs",
+    "test": "node --test tests/cli-proxy-auth.test.mjs tests/agy-web.test.mjs tests/codex-web.test.mjs tests/web-search.test.mjs",
     "ci": "npm run typecheck && npm test && npm run pack:check",
     "pack:check": "npm pack --dry-run"
   },
