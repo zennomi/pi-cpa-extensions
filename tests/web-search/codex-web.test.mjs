@@ -10,14 +10,10 @@ const {
   operationPrompt,
   pruneEmpty,
   responsesEndpoint,
-} = await import("../lib/codex-web.ts");
-const { default: registerCodexWeb, resultText, agyResultText } = await import("../extensions/codex-web.ts");
-const { clearRemoteCliProxyCache } = await import("../lib/cpa/accounts.ts");
-const { REMOTE, remoteCliProxyFetch } = await import("./fixtures/remote-cli-proxy.mjs");
-
-// Keep the host's remote CLIProxyAPI config from leaking into tests that read process.env.
-delete process.env.CLI_PROXY_API_URL;
-delete process.env.CLI_PROXY_API_MANAGEMENT_KEY;
+} = await import("../../lib/web-search/codex-web.ts");
+const { default: registerCodexWeb, resultText, agyResultText } = await import("../../extensions/web-search/index.ts");
+const { clearRemoteCliProxyCache } = await import("../../lib/cpa/accounts.ts");
+const { REMOTE, remoteCliProxyFetch } = await import("../fixtures/remote-cli-proxy.mjs");
 
 function sse(events) {
   return `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`;

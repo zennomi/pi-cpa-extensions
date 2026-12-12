@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isEmptyCodexResult, runWebSearch } from "../lib/web-search.ts";
+import { isEmptyCodexResult, runWebSearch } from "../../lib/web-search/web-search.ts";
 
 const operation = { q: "latest node", queries: ["node lts"], domains: ["nodejs.org"], recency: "7d" };
 const codexResult = {

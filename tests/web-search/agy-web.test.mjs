@@ -3,9 +3,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { agyPrompt, searchAgyWeb } from "../lib/agy-web.ts";
-import { clearRemoteCliProxyCache } from "../lib/cpa/accounts.ts";
-import { REMOTE, remoteCliProxyFetch } from "./fixtures/remote-cli-proxy.mjs";
+import { agyPrompt, searchAgyWeb } from "../../lib/web-search/agy-web.ts";
+import { clearRemoteCliProxyCache } from "../../lib/cpa/accounts.ts";
+import { REMOTE, remoteCliProxyFetch } from "../fixtures/remote-cli-proxy.mjs";
 
 const env = {
   AGY_WEB_ACCESS_TOKEN: "test-token",

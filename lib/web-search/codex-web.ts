@@ -8,8 +8,8 @@ import {
   reloadRemoteCliProxyAccount,
   type CliProxyAccount,
   type CliProxyRemoteConfig,
-} from "./cpa/accounts.ts";
-import { expandHome, isRecord, nonEmptyString } from "./cpa/util.ts";
+} from "../cpa/accounts.ts";
+import { expandHome, isRecord, nonEmptyString } from "../cpa/util.ts";
 
 export interface WebSearchOperation {
   q: string;

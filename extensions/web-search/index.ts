@@ -1,14 +1,14 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type Static } from "typebox";
-import type { AgyWebResult } from "../lib/agy-web.ts";
+import type { AgyWebResult } from "../../lib/web-search/agy-web.ts";
 import {
   CodexWebClient,
   type CodexWebResult,
   type WebSearchAction,
   type WebSearchOperation,
-} from "../lib/codex-web.ts";
-import { runWebSearch, type WebSearchResult } from "../lib/web-search.ts";
+} from "../../lib/web-search/codex-web.ts";
+import { runWebSearch, type WebSearchResult } from "../../lib/web-search/web-search.ts";
 
 const aiWebSearchParameters = Type.Object({
   q: Type.String({ description: "The primary search query" }),

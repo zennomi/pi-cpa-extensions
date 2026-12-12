@@ -22,11 +22,8 @@
   },
   "homepage": "https://github.com/zennomi/pi-codex-web#readme",
   "files": [
-    "extensions/codex-web.ts",
-    "lib/agy-web.ts",
-    "lib/cpa/",
-    "lib/codex-web.ts",
-    "lib/web-search.ts",
+    "extensions/",
+    "lib/",
     "README.md",
     "LICENSE",
     "SECURITY.md",
@@ -40,7 +37,7 @@
   },
   "pi": {
     "extensions": [
-      "./extensions/codex-web.ts"
+      "./extensions/web-search/index.ts"
     ]
   },
   "peerDependencies": {

@@ -4,8 +4,8 @@ import {
   reloadRemoteCliProxyAccount,
   type CliProxyAccount,
   type CliProxyRemoteConfig,
-} from "./cpa/accounts.ts";
-import { isRecord } from "./cpa/util.ts";
+} from "../cpa/accounts.ts";
+import { isRecord } from "../cpa/util.ts";
 
 // Antigravity's observed Cloud Code wire format (not a public, versioned API).
 const ENDPOINT = "https://daily-cloudcode-pa.googleapis.com/v1internal:generateContent";
@@ -166,8 +166,8 @@ export async function searchAgyWeb(
 
   if (chain.length === 0) {
     const source = remoteConfigured
-      ? "add an active antigravity account to the remote CLIProxyAPI at CLI_PROXY_API_URL"
-      : "configure an active antigravity account in ~/.cli-proxy-api, or set CLI_PROXY_API_URL and CLI_PROXY_API_MANAGEMENT_KEY";
+      ? "add an active antigravity account to the remote CLIProxyAPI"
+      : "configure an active antigravity account in ~/.cli-proxy-api, or point CLIPROXYAPI_BASE_URL and CLIPROXYAPI_MANAGEMENT_KEY at a remote CLIProxyAPI";
     const detail = cliProxyError ? ` (${cliProxyError})` : "";
     throw new Error(`Set AGY_WEB_ACCESS_TOKEN and AGY_WEB_PROJECT (or ${source}) for Antigravity search.${detail}`);
   }
