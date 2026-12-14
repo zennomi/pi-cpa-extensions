@@ -17,7 +17,7 @@ export type CpaEnv = NodeJS.ProcessEnv;
 export const DEFAULT_BASE_URL = "http://127.0.0.1:8317";
 /** Shared config for the CPA extensions (`baseUrl`, `managementKey`). Name kept from pi-cliproxyapi-quota. */
 export const CPA_CONFIG_FILE = "cliproxyapi-quota.json";
-/** Config of the official `@router-for-me/pi-cliproxyapi-provider`; only its `baseUrl` is read. */
+/** Config of the official `@router-for-me/pi-cliproxyapi-provider`; only its `baseUrl` and `apiKey` are read. */
 export const PROVIDER_CONFIG_FILE = "cliproxyapi.json";
 
 /** Canonical env names and their legacy aliases (from pi-codex-web). The canonical name wins. */
@@ -25,6 +25,8 @@ export const CPA_ENV_ALIASES = {
   CLIPROXYAPI_BASE_URL: ["CLI_PROXY_API_URL"],
   CLIPROXYAPI_MANAGEMENT_KEY: ["CLI_PROXY_API_MANAGEMENT_KEY"],
   CLIPROXYAPI_AUTH_DIR: ["CLI_PROXY_API_AUTH_DIR"],
+  /** Client API key for `/v1/*`; same name as `@router-for-me/pi-cliproxyapi-provider` uses. */
+  CLIPROXYAPI_API_KEY: [],
 } as const;
 
 export type CpaEnvName = keyof typeof CPA_ENV_ALIASES;
@@ -158,6 +160,33 @@ export function resolveCpaConnection(env: CpaEnv = process.env): CpaConnection {
   const baseUrl = resolveBaseUrl(env);
   const managementKey = resolveManagementKey(baseUrl, env);
   return { baseUrl, loopback: isLoopbackUrl(baseUrl), ...(managementKey ? { managementKey } : {}) };
+}
+
+/**
+ * CPA client API key (one of the proxy's `api-keys`) for the OpenAI-compatible `/v1/*` endpoints:
+ * env `CLIPROXYAPI_API_KEY` → `cliproxyapi.json` `apiKey`. The JSON key is sent only to loopback proxies or
+ * to the host that the same JSON declares as its `baseUrl` (the same scoping as the management key).
+ */
+export function resolveApiKey(base?: string, env: CpaEnv = process.env): string | undefined {
+  const target = base ?? resolveBaseUrl(env);
+  const provider = readJson(join(agentDir(env), PROVIDER_CONFIG_FILE));
+  const providerBase = normalizeBaseUrl(provider?.baseUrl);
+  const jsonKeyAllowed = isLoopbackUrl(target) || (providerBase !== undefined && providerBase === normalizeBaseUrl(target));
+  return firstString(...cpaEnvValues("CLIPROXYAPI_API_KEY", env), jsonKeyAllowed ? provider?.apiKey : undefined);
+}
+
+export interface CpaApiConnection {
+  baseUrl: string;
+  /** Client API key scoped to `baseUrl`; undefined when none may be sent there. */
+  apiKey?: string;
+  loopback: boolean;
+}
+
+/** The active proxy and the client API key scoped to it (for `/v1/*` requests). */
+export function resolveCpaApiConnection(env: CpaEnv = process.env): CpaApiConnection {
+  const baseUrl = resolveBaseUrl(env);
+  const apiKey = resolveApiKey(baseUrl, env);
+  return { baseUrl, loopback: isLoopbackUrl(baseUrl), ...(apiKey ? { apiKey } : {}) };
 }
 
 /**

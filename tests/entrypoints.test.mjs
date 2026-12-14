@@ -17,9 +17,17 @@ function stubPi() {
   return { api, registered };
 }
 
-test("package manifest lists the web-search and quota extensions", () => {
+test("package manifest lists the web-search, quota and image-gen extensions", () => {
   assert.equal(manifest.name, "pi-cpa-extensions");
-  assert.deepEqual(manifest.pi.extensions, ["./extensions/web-search/index.ts", "./extensions/quota/index.ts"]);
+  assert.deepEqual(manifest.pi.extensions, [
+    "./extensions/web-search/index.ts",
+    "./extensions/quota/index.ts",
+    "./extensions/image-gen/index.ts",
+  ]);
+  // The image-gen skill is contributed by its extension (resources_discover), not by a `pi.skills` entry,
+  // so it is never discovered twice; it still has to ship in the tarball.
+  assert.equal(manifest.pi.skills, undefined);
+  assert.ok(manifest.files.includes("skills/"));
 });
 
 test("every extension entry point loads and registers its features exactly once", async () => {
@@ -29,10 +37,10 @@ test("every extension entry point loads and registers its features exactly once"
     assert.equal(typeof mod.default, "function", `${entry} default export`);
     await mod.default(api);
   }
-  assert.deepEqual(registered.tools, ["ai_web_search"]);
+  assert.deepEqual(registered.tools, ["ai_web_search", "image_gen"]);
   assert.deepEqual(registered.commands, ["quota"]);
   assert.deepEqual(registered.shortcuts, ["ctrl+shift+q"]);
-  for (const event of ["session_start", "session_shutdown", "model_select", "after_provider_response"]) {
+  for (const event of ["session_start", "session_shutdown", "model_select", "after_provider_response", "resources_discover"]) {
     assert.equal(registered.events.filter((name) => name === event).length, 1, event);
   }
 });

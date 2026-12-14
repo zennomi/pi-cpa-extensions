@@ -4,6 +4,14 @@ This project follows semantic versioning.
 
 ## Unreleased
 
+### Image generation
+
+- Added the `image-gen` extension with the `image_gen` tool. It sends Codex's built-in image request (`gpt-image-2`, `background` opaque or transparent, `quality` and `size` defaulting to `auto`) to CLIProxyAPI `/v1/images/generations`, or to `/v1/images/edits` with up to 5 input images from local paths (`referenced_image_paths`) or the conversation (`num_last_images_to_include`). The proxy routes it directly to ChatGPT's `codex/images/*` endpoints. The optional `size` and `quality` arguments are validated against the `gpt-image-2` limits before sending.
+- Images are saved to `~/.pi/agent/generated_images/<session>/<call>.<ext>` (0600 files, never overwritten), returned inline to the model and the TUI, and described in `details` and `structuredContent` without image bytes. Errors map to safe, actionable messages, and requests are not retried.
+- Added the `image-gen` skill, a port of the Codex `imagegen` system skill (Apache-2.0) for built-in mode only. The extension contributes it through `resources_discover`.
+- Added `CLIPROXYAPI_API_KEY`, `CLIPROXYAPI_IMAGE_MODEL` and `CLIPROXYAPI_IMAGE_DIR`. The client API key falls back to `apiKey` in `~/.pi/agent/cliproxyapi.json`, which is scoped to loopback proxies or that file's own `baseUrl`.
+- Shared core: `lib/cpa/api.ts` (`cpaApiPost`, the `api` error scope with a redacted `detail`) and `resolveApiKey` / `resolveCpaApiConnection` in `lib/cpa/config.ts`.
+
 ### pi-cpa-extensions (package rename and quota merge)
 
 - **BREAKING**: Renamed the package from `pi-codex-web` to `pi-cpa-extensions` (repository `zennomi/pi-cpa-extensions`). It now ships two extensions: `extensions/web-search` (`ai_web_search`) and `extensions/quota` (`/quota`, `Ctrl+Shift+Q`, footer meters).

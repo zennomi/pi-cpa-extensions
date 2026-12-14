@@ -1,7 +1,7 @@
 {
   "name": "pi-cpa-extensions",
   "version": "0.1.0",
-  "description": "Pi extensions for CLIProxyAPI (CPA): AI web search (Codex + Antigravity) and subscription quota viewer, on one shared CPA connection.",
+  "description": "Pi extensions for CLIProxyAPI (CPA): AI web search (Codex + Antigravity), Codex-style image generation (gpt-image-2) and subscription quota viewer, on one shared CPA connection.",
   "type": "module",
   "private": false,
   "license": "MIT",
@@ -14,6 +14,8 @@
     "cpa",
     "quota",
     "web-search",
+    "image-generation",
+    "gpt-image-2",
     "codex",
     "antigravity"
   ],
@@ -31,6 +33,7 @@
   "files": [
     "extensions/",
     "lib/",
+    "skills/",
     "docs/",
     "README.md",
     "LICENSE",
@@ -47,7 +50,8 @@
   "pi": {
     "extensions": [
       "./extensions/web-search/index.ts",
-      "./extensions/quota/index.ts"
+      "./extensions/quota/index.ts",
+      "./extensions/image-gen/index.ts"
     ]
   },
   "peerDependencies": {

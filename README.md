@@ -8,11 +8,12 @@ connection (local or remote) and one management-API client.
 | Extension | Adds | Docs |
 | --- | --- | --- |
 | **web-search** | `ai_web_search` tool. Codex Responses API web search, with Antigravity grounded search as fallback, using the Codex/Antigravity accounts CPA holds. | [docs/web-search.md](docs/web-search.md) |
+| **image-gen** | `image_gen` tool plus the `image-gen` skill. It generates and edits images with `gpt-image-2` through CPA's `/v1/images/*` endpoints, sending the same request as Codex's built-in image tool, using the Codex accounts CPA holds. | [docs/image-gen.md](docs/image-gen.md) |
 | **quota** | `/quota` overlay, `Ctrl+Shift+Q`, and footer meters showing subscription quota for every OAuth account CPA holds (Claude, Antigravity/Gemini, Codex, Kimi, Kiro, xAI, ch-relay). | [docs/quota.md](docs/quota.md) |
 
 ## Install
 
-Neither extension is published on npm yet. Install from git or a local checkout:
+The package is not published on npm yet. Install from git or a local checkout:
 
 ```bash
 pi install git:github.com/zennomi/pi-cpa-extensions
@@ -22,8 +23,12 @@ pi -e /path/to/pi-cpa-extensions
 ln -s /path/to/pi-cpa-extensions ~/.pi/agent/extensions/pi-cpa-extensions
 ```
 
-Both extensions load by default. With `pi config` (or a `packages[].extensions` filter in
-`settings.json`) you can enable or disable each one on its own.
+All extensions load by default. With `pi config` (or a `packages[].extensions` filter in
+`settings.json`) you can enable or disable each one on its own. The `image-gen` skill comes with the
+image-gen extension and is loaded only while that extension is enabled.
+
+If you also use `@smoose/pi-image-gen`, disable its extension: it registers a tool with the same
+`image_gen` name.
 
 Migrating from `pi-codex-web` / `pi-cliproxyapi-quota`: remove the old package or symlink first.
 Otherwise `ai_web_search`, `/quota` and the shortcut register twice. Existing config keeps working
@@ -57,11 +62,20 @@ credentials (`user:pass@`) are rejected.
 
 When both a canonical `CLIPROXYAPI_*` name and its legacy alias are set, the canonical one wins.
 
+**Client API key** (image-gen only, for the OpenAI-compatible `/v1/*` endpoints):
+
+1. env `CLIPROXYAPI_API_KEY` (the same name `@router-for-me/pi-cliproxyapi-provider` uses)
+2. `~/.pi/agent/cliproxyapi.json` → `apiKey`. It is sent only to loopback base URLs, or to the host that the same
+   file declares as its `baseUrl`.
+
 | Variable | Default | Used by |
 | --- | --- | --- |
 | `CLIPROXYAPI_BASE_URL` / `CLI_PROXY_API_URL` | see above | all |
 | `CLIPROXYAPI_MANAGEMENT_KEY` / `CLI_PROXY_API_MANAGEMENT_KEY` | see above | all |
 | `CLIPROXYAPI_AUTH_DIR` / `CLI_PROXY_API_AUTH_DIR` | `~/.cli-proxy-api` (`""` disables) | web-search (local accounts) |
+| `CLIPROXYAPI_API_KEY` | `apiKey` in `~/.pi/agent/cliproxyapi.json` (scoped, see below) | image-gen (`/v1/*` client key) |
+| `CLIPROXYAPI_IMAGE_MODEL` | `gpt-image-2` | image-gen |
+| `CLIPROXYAPI_IMAGE_DIR` | `~/.pi/agent/generated_images` | image-gen |
 | `PI_AGENT_DIR` | `~/.pi/agent` | config files, quota cache |
 
 ### Local vs remote
@@ -87,8 +101,9 @@ The server must allow remote management (`remote-management.allow-remote: true`)
 ```
 extensions/<name>/index.ts   pi entry points (wiring only)
 lib/cpa/                     shared core: config.ts (connection), management.ts (API client),
-                             accounts.ts (Codex/Antigravity token accounts), util.ts
+                             accounts.ts (Codex/Antigravity token accounts), api.ts (/v1 client), util.ts
 lib/<name>/                  per-extension logic
+skills/<name>/               skills contributed by an extension through resources_discover
 tests/                       offline tests (hermetic home via tests/helpers/hermetic-env.mjs)
 scripts/quota-smoke.mjs      live quota smoke test (npm run smoke:quota)
 ```
@@ -107,14 +122,17 @@ temporary `HOME`/`PI_AGENT_DIR`, and all CPA env vars are cleared.
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). In short, management keys and OAuth tokens are only read at runtime
-and never written. Local keys are never sent to remote hosts, and management requests refuse
+See [SECURITY.md](SECURITY.md). In short, management keys, client API keys and OAuth tokens are only read
+at runtime and never written. Local keys are never sent to remote hosts, and management requests refuse
 redirects.
 
 ## Credits
 
 The quota extension started as [pi-cliproxyapi-quota](https://github.com/songhuiming2007-coder/pi-cliproxyapi-quota)
 by Song Huiming (MIT).
+
+The `image-gen` skill is adapted from the OpenAI Codex `imagegen` system skill (Apache-2.0, see
+`skills/image-gen/LICENSE.txt`).
 
 ## License
 

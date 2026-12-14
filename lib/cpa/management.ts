@@ -8,7 +8,7 @@
 import { isRecord } from "./util.ts";
 
 export type CpaFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
-export type HttpErrorScope = "upstream" | "management";
+export type HttpErrorScope = "upstream" | "management" | "api";
 export type ResponseHeaders = Record<string, string | string[]>;
 
 export const MANAGEMENT_TIMEOUT_MS = 20_000;
@@ -28,12 +28,15 @@ export class CpaHttpError extends Error {
   readonly status: number;
   readonly scope: HttpErrorScope;
   readonly retryAfter?: string;
+  /** Sanitized server error message (never part of `message`, which persisted caches match on). */
+  readonly detail?: string;
 
-  constructor(status: number, scope: HttpErrorScope, retryAfter?: string) {
+  constructor(status: number, scope: HttpErrorScope, retryAfter?: string, detail?: string) {
     super(httpErrorMessage(scope, status));
     this.status = status;
     this.scope = scope;
     this.retryAfter = retryAfter;
+    if (detail) this.detail = detail;
   }
 }
 
@@ -59,7 +62,8 @@ export function managementUrl(base: string, path: string): string {
   return `${base}/v0/management/${path}`;
 }
 
-function requestSignal(signal: AbortSignal | undefined, timeout: number): AbortSignal {
+/** Combines the caller's signal with a timeout; throws right away when the caller already aborted. */
+export function requestSignal(signal: AbortSignal | undefined, timeout: number): AbortSignal {
   signal?.throwIfAborted();
   return signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout);
 }

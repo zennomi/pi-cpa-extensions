@@ -11,7 +11,9 @@ import {
   DEFAULT_BASE_URL,
   isLoopbackUrl,
   normalizeBaseUrl,
+  resolveApiKey,
   resolveBaseUrl,
+  resolveCpaApiConnection,
   resolveCpaConnection,
   resolveManagementKey,
 } from "../../lib/cpa/config.ts";
@@ -161,6 +163,30 @@ test("resolveCpaConnection pairs the base with the key scoped to it", (t) => {
     loopback: true,
     managementKey: "local-json-key",
   });
+});
+
+test("client API key: env wins, cliproxyapi.json key is scoped to loopback or its own baseUrl", (t) => {
+  const env = configure(t, { provider: { baseUrl: "http://127.0.0.1:8317", apiKey: "json-api-key" } });
+  assert.equal(resolveApiKey(undefined, env), "json-api-key");
+  assert.equal(resolveApiKey("http://localhost:9000", env), "json-api-key", "any loopback proxy may receive it");
+  assert.equal(resolveApiKey(REMOTE, env), undefined, "a remote host the JSON does not declare never receives it");
+  assert.equal(resolveApiKey(REMOTE, { ...env, CLIPROXYAPI_API_KEY: "env-api-key" }), "env-api-key", "env key is explicit");
+  assert.equal(resolveApiKey(undefined, { ...env, CLIPROXYAPI_API_KEY: "env-api-key" }), "env-api-key", "env wins");
+  assert.equal(resolveApiKey(undefined, { ...env, CLIPROXYAPI_API_KEY: "  " }), "json-api-key", "blank env falls through");
+
+  writeFileSync(providerJson, JSON.stringify({ baseUrl: `${REMOTE}/v1`, apiKey: "remote-api-key" }));
+  assert.equal(resolveApiKey(undefined, env), "remote-api-key", "the JSON's own remote base receives its key");
+  assert.equal(resolveApiKey("https://other.example.com", env), undefined);
+
+  writeFileSync(quotaJson, JSON.stringify({ baseUrl: "https://other.example.com" }));
+  assert.equal(resolveApiKey(undefined, env), undefined, "the key follows the resolved base, not the provider JSON");
+  assert.deepEqual(resolveCpaApiConnection(env), { baseUrl: "https://other.example.com", loopback: false });
+});
+
+test("resolveCpaApiConnection pairs the base with the client key scoped to it", (t) => {
+  const env = configure(t, { provider: { apiKey: "local-api-key" } });
+  assert.deepEqual(resolveCpaApiConnection(env), { baseUrl: DEFAULT_BASE_URL, loopback: true, apiKey: "local-api-key" });
+  assert.deepEqual(resolveCpaApiConnection({ ...env, CLIPROXYAPI_BASE_URL: REMOTE }), { baseUrl: REMOTE, loopback: false });
 });
 
 test("agentDir and cpaAuthDir honor env overrides", () => {

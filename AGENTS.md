@@ -5,6 +5,8 @@ Pi extensions built on CLIProxyAPI (CPA). One package, one shared CPA core, N ex
 - `extensions/web-search/`: the `ai_web_search` tool (Codex Responses web search with an Antigravity fallback).
   See `docs/web-search.md`.
 - `extensions/quota/`: `/quota`, `Ctrl+Shift+Q`, and footer quota meters. See `docs/quota.md`.
+- `extensions/image-gen/`: the `image_gen` tool (Codex-compatible Images API requests to CPA `/v1/images/*`)
+  and the `image-gen` skill in `skills/image-gen/`. See `docs/image-gen.md`.
 
 ## Layout conventions
 
@@ -12,19 +14,25 @@ Pi extensions built on CLIProxyAPI (CPA). One package, one shared CPA core, N ex
   it in `package.json` → `pi.extensions`.
 - `lib/cpa/` is the shared core. Every extension talks to CPA through it:
   - `config.ts`: `resolveCpaConnection()` / `resolveBaseUrl()` / `resolveManagementKey()` / `cpaAuthDir()`,
+    `resolveCpaApiConnection()` / `resolveApiKey()` (the client key for `/v1/*`),
     `normalizeBaseUrl`, `isLoopbackUrl`, and canonical `CLIPROXYAPI_*` env with legacy `CLI_PROXY_API_*`
     aliases. Everything takes an optional `env` and is evaluated per call. Never snapshot config at import time.
   - `management.ts`: `managementGet/Post/Request`, `managementApiCall`, `listAuthFiles`,
     `downloadAuthFile`, `CpaHttpError` (`"<scope> HTTP <status>"` messages, which persisted caches match on),
     and `retryAfterMs`. `fetchImpl` defaults to `globalThis.fetch`, looked up per request (tests stub it).
     Redirects are refused.
+  - `api.ts`: `cpaApiPost` for the OpenAI-compatible `/v1/*` API with the client API key. Non-2xx throws
+    `CpaHttpError` (scope `"api"`) with a sanitized, key-redacted `detail`. Redirects are refused.
   - `accounts.ts`: read-only Codex/Antigravity token accounts (remote download or local auth dir, a
     5-minute cache, a reload after an upstream 401). Never refresh or write CPA tokens: CPA owns rotation.
   - `util.ts`: small helpers (`isRecord`, `firstString`, `readJson`, ...).
 - `lib/<name>/` holds per-extension logic. `lib/quota/adapters/<provider>.ts` has one file per provider.
+- `skills/<name>/` holds skills that an extension contributes through `resources_discover` (`skillPaths`).
+  Do not also list them in `pi.skills`: they would be discovered twice. Ported third-party skills keep their
+  license file and an attribution line.
 - TypeScript is loaded directly by pi (no build). Imports use explicit `.ts` extensions.
-  `lib/cpa` and `lib/quota` use only Node built-ins plus global `fetch`, and import `@earendil-works/*`
-  as types only.
+  `lib/cpa`, `lib/quota` and `lib/image-gen` use only Node built-ins plus global `fetch`, and import
+  `@earendil-works/*` as types only.
 - Style: 2-space indent (`.editorconfig`), strict `tsc --noEmit`.
 
 ## Adding a new CPA extension
@@ -32,7 +40,8 @@ Pi extensions built on CLIProxyAPI (CPA). One package, one shared CPA core, N ex
 1. Create `extensions/<name>/index.ts` (default export `(pi: ExtensionAPI) => void`) and `lib/<name>/`.
 2. Resolve the proxy with `resolveCpaConnection()`. Call the management API only through
    `lib/cpa/management.ts`, and call upstream provider APIs through `managementApiCall` (the proxy
-   injects the OAuth token via `$TOKEN$`), so the extension never handles OAuth secrets.
+   injects the OAuth token via `$TOKEN$`), so the extension never handles OAuth secrets. For the proxy's
+   OpenAI-compatible API, use `resolveCpaApiConnection()` and `lib/cpa/api.ts` (the proxy picks the credential).
 3. If you need a new shared capability (an endpoint, config field, or env var), add it to `lib/cpa/` with
    tests in `tests/cpa/`. Do not duplicate resolution logic inside an extension. New env vars
    use the `CLIPROXYAPI_` prefix.
@@ -41,14 +50,16 @@ Pi extensions built on CLIProxyAPI (CPA). One package, one shared CPA core, N ex
 
 ## Credential discipline (important)
 
-- Management keys and OAuth tokens are **never written to any file in this repo**, never logged,
-  and never included in error messages. Live tests pass URLs and keys through env only.
+- Management keys, client API keys and OAuth tokens are **never written to any file in this repo**, never
+  logged, and never included in error messages. Live tests pass URLs and keys through env only.
 - Key scoping (see `resolveManagementKey`):
   1. env `CLIPROXYAPI_MANAGEMENT_KEY` (alias `CLI_PROXY_API_MANAGEMENT_KEY`)
   2. `~/.pi/agent/cliproxyapi-quota.json` `managementKey`. It is sent to a remote host only when the same
      JSON `baseUrl` normalizes to that host. A bare key is local-only.
   3. EasyCLIProxyAPI GUI `config.toml` `management-secret-key`, for **loopback base URLs only**
      (`isLoopbackUrl`).
+- Client API key (`resolveApiKey`, for `/v1/*`): env `CLIPROXYAPI_API_KEY` → `cliproxyapi.json` `apiKey`, which
+  is sent only to loopback bases or to the host that the same JSON declares as `baseUrl`.
 - Base URL: env `CLIPROXYAPI_BASE_URL` (alias `CLI_PROXY_API_URL`) → `cliproxyapi-quota.json` `baseUrl` →
   `cliproxyapi.json` `baseUrl` → `http://127.0.0.1:8317`. Every value goes through `normalizeBaseUrl`
   (it strips `/v1`, `/management.html#/`, `/v0/management…`, the query and the hash, and rejects
@@ -92,12 +103,14 @@ Pi extensions built on CLIProxyAPI (CPA). One package, one shared CPA core, N ex
   read real credentials or hit the network. Quota tests use `createQuotaClient({ cacheDir: false })`
   or a temporary directory.
 - Live quota smoke test: `npm run smoke:quota`. Do not run it while debugging a 429.
+- Image-gen tests stub `fetch` and never send a real image request. A live generation spends image quota;
+  run one only on purpose.
 
 ## Loading during development
 
 Symlink the checkout: `ln -s <checkout> ~/.pi/agent/extensions/pi-cpa-extensions`, then `/reload`.
-Make sure no other package also registers `ai_web_search` or `/quota` (for example the old
-`pi-codex-web` / `pi-cliproxyapi-quota` symlinks).
+Make sure no other package also registers `ai_web_search`, `image_gen` or `/quota` (for example the old
+`pi-codex-web` / `pi-cliproxyapi-quota` symlinks, or `@smoose/pi-image-gen`).
 
 ## Release
 
