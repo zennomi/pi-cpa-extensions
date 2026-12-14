@@ -1,18 +1,18 @@
-import { firstString } from "../../cpa/util.ts";
+import { asRecord, firstString } from "../../cpa/util.ts";
 import type { ManualResets, Win } from "../types.ts";
 import { BEARER, proxyCall, type Adapter } from "./adapter.ts";
-import { firstIso, record, resetCount, toNum, resetExpiry } from "./parse.ts";
+import { firstIso, resetCount, toNum, resetExpiry } from "./parse.ts";
 
 /** Read-only Claude banked grants; never claim/spend a reset. */
 export function parseClaudeManualResets(body: string): ManualResets {
-  const program = record(record(JSON.parse(body))?.cedar_ember);
+  const program = asRecord(asRecord(JSON.parse(body))?.cedar_ember);
   if (!program || typeof program.eligible !== "boolean" || (program.grants !== undefined && !Array.isArray(program.grants))) {
     throw new Error("Invalid Claude manual reset response");
   }
   const expiries: ManualResets["expiries"] = [];
   let availableCount = 0;
   for (const value of (program.grants as unknown[] | undefined) ?? []) {
-    const grant = record(value);
+    const grant = asRecord(value);
     const left = resetCount(grant?.resets_left);
     const total = resetCount(grant?.resets_total);
     if (left === null || total === null || left > total) throw new Error("Invalid Claude manual reset grant");
@@ -37,19 +37,19 @@ const CLAUDE_WINDOWS: Array<[key: string, label: string, model?: string]> = [
 
 /** Claude legacy windows plus the model-scoped limits returned by newer usage APIs. */
 export function parseClaudeUsage(body: string): Win[] {
-  const usage = record(JSON.parse(body));
+  const usage = asRecord(JSON.parse(body));
   if (!usage) throw new Error("Invalid Claude usage response");
   const wins: Win[] = [];
   for (const [key, label, model] of CLAUDE_WINDOWS) {
-    const window = record(usage[key]);
+    const window = asRecord(usage[key]);
     const used = toNum(window?.utilization);
     if (!window || used === null) continue;
     wins.push({ label, remainingPct: Math.max(0, 100 - used), resetIso: firstIso(window.resets_at), ...(model && { model }) });
   }
   for (const value of Array.isArray(usage.limits) ? usage.limits : []) {
-    const limit = record(value);
+    const limit = asRecord(value);
     if (limit?.kind !== "weekly_scoped") continue;
-    const name = firstString(record(record(limit.scope)?.model)?.display_name);
+    const name = firstString(asRecord(asRecord(limit.scope)?.model)?.display_name);
     const percent = toNum(typeof limit.percent === "string" ? firstString(limit.percent) : limit.percent);
     if (!name || percent === null) continue;
     const model = name.toLowerCase();
@@ -67,22 +67,25 @@ export function parseClaudeUsage(body: string): Win[] {
   return wins;
 }
 
+const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
+const CLAUDE_HEADERS = { ...BEARER, "Content-Type": "application/json", "anthropic-beta": "oauth-2025-04-20" };
+
 export const claudeAdapter: Adapter = {
   verified: true,
   async fetchManualResets(base, key, cred, signal) {
     return parseClaudeManualResets(await proxyCall(base, key, {
-      authIndex: cred.auth_index as string, method: "GET",
-      url: "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1",
-      header: { ...BEARER, "Content-Type": "application/json", "anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-cli/2.1.280 (external, cli)" },
+      authIndex: cred.auth_index, method: "GET",
+      url: `${CLAUDE_USAGE_URL}?cedar_ember=1&skip_spend=1`,
+      header: { ...CLAUDE_HEADERS, "User-Agent": "claude-cli/2.1.280 (external, cli)" },
     }, signal));
   },
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const body = await proxyCall(base, key, {
       authIndex,
       method: "GET",
-      url: "https://api.anthropic.com/api/oauth/usage",
-      header: { ...BEARER, "Content-Type": "application/json", "anthropic-beta": "oauth-2025-04-20" },
+      url: CLAUDE_USAGE_URL,
+      header: CLAUDE_HEADERS,
     }, signal);
     return parseClaudeUsage(body);
   },

@@ -11,6 +11,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isLoopbackUrl, resolveBaseUrl, resolveCpaConnection } from "../../lib/cpa/config.ts";
 import { httpErrorMessage } from "../../lib/cpa/management.ts";
+import { ADAPTERS } from "../../lib/quota/adapters/index.ts";
 import { defaultQuotaClient, NO_CREDENTIALS, NO_MANAGEMENT_KEY, type QuotaClient } from "../../lib/quota/client.ts";
 import { QUOTA_TTL_MS, SHARED_POLL_MS } from "../../lib/quota/constants.ts";
 import { installFooterLine, type FooterLine } from "../../lib/quota/footer-line.ts";
@@ -19,12 +20,6 @@ import { authIndexFromHeaders, isProxyModel } from "../../lib/quota/routing.ts";
 import { scopeId } from "../../lib/quota/store.ts";
 import type { ProxyModel, QuotaSnapshot } from "../../lib/quota/types.ts";
 import { showQuotaPanel } from "./panel.ts";
-
-/** The active proxy and the key scoped to it; the key is always resolved against this same base. */
-function resolveProxy(): { base: string; key: string | undefined } {
-  const { baseUrl, managementKey } = resolveCpaConnection();
-  return { base: baseUrl, key: managementKey };
-}
 
 function isPrimaryUiSession(ctx: ExtensionContext): boolean {
   return ctx.hasUI && ctx.mode === "tui";
@@ -53,7 +48,7 @@ export default function (pi: ExtensionAPI, client: QuotaClient = defaultQuotaCli
 
   const modelKey = (model: ProxyModel | undefined) => JSON.stringify([model?.provider, model?.id, model?.baseUrl]);
   const currentScope = () => {
-    const { base, key } = resolveProxy();
+    const { baseUrl: base, managementKey: key } = resolveCpaConnection();
     return scopeId(base, key ?? "");
   };
 
@@ -63,7 +58,7 @@ export default function (pi: ExtensionAPI, client: QuotaClient = defaultQuotaCli
   }
 
   function connection(): { base: string; key: string; scope: string } {
-    const { base, key } = resolveProxy();
+    const { baseUrl: base, managementKey: key } = resolveCpaConnection();
     if (!key) throw new Error(NO_MANAGEMENT_KEY);
     const scope = scopeId(base, key);
     if (connectionScope !== scope) {
@@ -133,7 +128,7 @@ export default function (pi: ExtensionAPI, client: QuotaClient = defaultQuotaCli
       snapshot = undefined;
       clearTraceHistory();
       updateFooter(activeCtx ?? ctx);
-      return "No usable OAuth credential found (claude / codex / antigravity / gemini / kimi / xai / kiro).";
+      return `No usable OAuth credential found (${Object.keys(ADAPTERS).join(" / ")}).`;
     }
     if (!snapshot) updateFooter(activeCtx ?? ctx);
     if (msg === NO_MANAGEMENT_KEY) {

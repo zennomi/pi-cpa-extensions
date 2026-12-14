@@ -4,6 +4,9 @@ import type { AuthFile } from "../cpa/management.ts";
 
 export type { AuthFile } from "../cpa/management.ts";
 
+/** An auth file admitted to quota routing by discovery (or a validated cache entry). */
+export type QuotaCredential = AuthFile & { auth_index: string };
+
 // Normalized quota window (remaining-oriented; used = 100 - remaining).
 export interface Win {
   label: string;
@@ -32,7 +35,7 @@ export interface ProxyModel {
 export type ModelHint = ProxyModel | string | null | undefined;
 
 export interface CredentialModels {
-  credential: AuthFile;
+  credential: QuotaCredential;
   // null means discovery failed; [] means the registry has no models for this auth.
   modelIds: string[] | null;
 }
@@ -58,7 +61,7 @@ export interface QuotaSnapshot {
 }
 
 export type AuthResolution =
-  | { kind: "auth"; credential: AuthFile; source: "trace" | "registry" }
+  | { kind: "auth"; credential: QuotaCredential; source: "trace" | "registry" }
   | { kind: "ambiguous"; providers: string[]; count: number }
   | { kind: "unknown"; reason: "model" | "registry" | "auth" };
 

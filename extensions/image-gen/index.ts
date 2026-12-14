@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
 import { errorMessage } from "../../lib/cpa/util.ts";
 import { generateImage } from "../../lib/image-gen/client.ts";
 import {
@@ -23,13 +23,20 @@ import {
   successText,
   type ImageGenDetails,
 } from "../../lib/image-gen/output.ts";
-import { IMAGE_QUALITIES, MAX_INPUT_IMAGES, resolveImageModel } from "../../lib/image-gen/request.ts";
+import {
+  DEFAULT_IMAGE_MODEL,
+  GPT_IMAGE_2_SIZE_LIMITS as limits,
+  IMAGE_QUALITIES,
+  MAX_INPUT_IMAGES,
+  resolveImageModel,
+  type InputImageInfo,
+} from "../../lib/image-gen/request.ts";
 
 export const IMAGE_GEN_TOOL = "image_gen";
 const SKILL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "skills", "image-gen");
 const PROMPT_PREVIEW_CHARS = 140;
 
-const DESCRIPTION = `Generate a new raster image from a description, or edit existing images, through CLIProxyAPI's Images API (gpt-image-2 by default, the same backend as Codex's built-in image tool). Use it when:
+const DESCRIPTION = `Generate a new raster image from a description, or edit existing images, through CLIProxyAPI's Images API (${DEFAULT_IMAGE_MODEL} by default, the same backend as Codex's built-in image tool). Use it when:
 
 - The user requests an image based on a scene description, such as a diagram, portrait, comic, meme, or any other visual.
 - The user wants to modify an attached or previously generated image with specific changes, including adding or removing elements, altering colors, improving quality/resolution, or transforming the style (e.g., cartoon, oil painting).
@@ -57,7 +64,9 @@ const imageGenParameters = Type.Object({
   size: Type.Optional(
     Type.String({
       description:
-        '"auto" (default) or WIDTHxHEIGHT, e.g. 1024x1024, 1536x1024, 1024x1536, 2048x1152, 3840x2160. gpt-image-2: edges multiples of 16, longest edge <= 3840, ratio <= 3:1, 655,360-8,294,400 total pixels.',
+        '"auto" (default) or WIDTHxHEIGHT, e.g. 1024x1024, 1536x1024, 1024x1536, 2048x1152, 3840x2160. ' +
+        `gpt-image-2: edges multiples of ${limits.multipleOf}, longest edge <= ${limits.maxEdge}, ratio <= ${limits.maxRatio}:1, ` +
+        `${limits.minPixels.toLocaleString("en-US")}-${limits.maxPixels.toLocaleString("en-US")} total pixels.`,
     }),
   ),
   quality: Type.Optional(
@@ -89,7 +98,7 @@ const inputImageSchema = Type.Object({
   mimeType: Type.String(),
   bytes: Type.Number(),
   sha256: Type.String(),
-});
+} satisfies Record<keyof InputImageInfo, TSchema>);
 
 const outputSchema = Type.Object({
   ok: Type.Boolean(),
@@ -109,7 +118,7 @@ const outputSchema = Type.Object({
   traceId: Type.Optional(Type.String()),
   imagegenRequestId: Type.Optional(Type.String()),
   error: Type.Optional(Type.String()),
-});
+} satisfies Record<keyof ImageGenDetails, TSchema>);
 
 interface RenderState {
   startedAt?: number;
@@ -153,7 +162,7 @@ export default function (pi: ExtensionAPI) {
     name: IMAGE_GEN_TOOL,
     label: "Image Gen",
     description: DESCRIPTION,
-    promptSnippet: "image_gen: generate or edit raster images (gpt-image-2 via CLIProxyAPI, like Codex's built-in image tool)",
+    promptSnippet: `image_gen: generate or edit raster images (${DEFAULT_IMAGE_MODEL} via CLIProxyAPI, like Codex's built-in image tool)`,
     promptGuidelines: [
       "Use image_gen to create or edit raster images (photos, illustrations, sprites, mockups, transparent cutouts); read the image-gen skill first for prompt structure, edit semantics and save-path rules.",
       "Call image_gen once per distinct asset or variant; independent image_gen calls in the same turn run in parallel.",
@@ -185,7 +194,7 @@ export default function (pi: ExtensionAPI) {
             { type: "image", data: result.base64, mimeType: result.mimeType },
           ],
           details,
-          structuredContent: details as unknown as Static<typeof outputSchema>,
+          structuredContent: details satisfies Static<typeof outputSchema>,
         };
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -194,7 +203,7 @@ export default function (pi: ExtensionAPI) {
         return {
           content: [{ type: "text", text: `${message}\nNo fallback image generation was attempted.` }],
           details,
-          structuredContent: details as unknown as Static<typeof outputSchema>,
+          structuredContent: details satisfies Static<typeof outputSchema>,
           isError: true,
         };
       }

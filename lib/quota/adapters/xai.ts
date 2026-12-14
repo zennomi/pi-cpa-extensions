@@ -5,7 +5,7 @@ import { toNum } from "./parse.ts";
 export const xaiAdapter: Adapter = {
   verified: false,
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const body = await proxyCall(base, key, {
       authIndex, method: "GET", url: "https://api.x.ai/v1/me", header: { ...BEARER, accept: "application/json" },
     }, signal);

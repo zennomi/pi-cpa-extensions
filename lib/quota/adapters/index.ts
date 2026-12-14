@@ -22,10 +22,10 @@ export { kiroWindowLabel, parseKiroUsage } from "./kiro.ts";
 
 export const ADAPTERS: Record<string, Adapter> = {
   claude: claudeAdapter,
+  codex: codexAdapter,
   antigravity: antigravityAdapter,
   gemini: antigravityAdapter,
   kimi: kimiAdapter,
-  codex: codexAdapter,
   xai: xaiAdapter,
   kiro: kiroAdapter,
 };

@@ -10,11 +10,6 @@ export function firstIso(...vals: unknown[]): string | null {
   return null;
 }
 
-export function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown> : undefined;
-}
-
 export function resetCount(value: unknown): number | null {
   if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
   const n = toNum(value);

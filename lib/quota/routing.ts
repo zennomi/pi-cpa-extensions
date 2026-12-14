@@ -2,7 +2,7 @@
 
 import { isLoopbackUrl } from "../cpa/config.ts";
 import { providerKey } from "./credentials.ts";
-import type { AuthFile, AuthResolution, CredentialModels, ModelHint, ProxyModel } from "./types.ts";
+import type { QuotaCredential, AuthResolution, CredentialModels, ModelHint, ProxyModel } from "./types.ts";
 
 /** Only attribute a pi model to this proxy when its actual endpoint matches. */
 export function isProxyModel(model: ProxyModel | null | undefined, base: string): boolean {
@@ -29,7 +29,7 @@ export function authIndexFromHeaders(headers: Record<string, string>): string | 
 
 type UnknownAuth = Extract<AuthResolution, { kind: "unknown" }>;
 
-function modelCandidates(model: ModelHint, enabled: CredentialModels[]): AuthFile[] | UnknownAuth {
+function modelCandidates(model: ModelHint, enabled: CredentialModels[]): QuotaCredential[] | UnknownAuth {
   const id = (typeof model === "string" ? model : model?.id)?.trim();
   if (!id) return { kind: "unknown", reason: "model" };
   // Never treat a missing/failed registry response as proof that only one auth supports the model.
@@ -46,7 +46,7 @@ function modelCandidates(model: ModelHint, enabled: CredentialModels[]): AuthFil
 }
 
 export function matchAccounts(model: ModelHint, routes: CredentialModels[], selectedAuthIndex?: string | null):
-  UnknownAuth | { kind: "matched"; accounts: AuthFile[]; traced?: AuthFile } {
+  UnknownAuth | { kind: "matched"; accounts: QuotaCredential[]; traced?: QuotaCredential } {
   const enabled = routes.filter(({ credential }) => !credential.disabled);
   const traced = selectedAuthIndex ? enabled.find((r) => r.credential.auth_index === selectedAuthIndex)?.credential : undefined;
   if (selectedAuthIndex && !traced) return { kind: "unknown", reason: "auth" };

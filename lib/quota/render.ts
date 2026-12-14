@@ -1,8 +1,9 @@
 /** Pure text rendering for the /quota panel and the footer meters. */
 
+import type { SupportedAccount } from "./adapters/adapter.ts";
 import { accountName, providerKey } from "./credentials.ts";
 import { matchAccounts } from "./routing.ts";
-import type { AuthFile, FooterColor, FooterTheme, ManualResets, ModelHint, QuotaSnapshot, Win } from "./types.ts";
+import type { QuotaCredential, FooterColor, FooterTheme, ManualResets, ModelHint, QuotaSnapshot, Win } from "./types.ts";
 
 export function formatReset(iso: string | null, now = Date.now()): string {
   if (!iso) return "—";
@@ -69,6 +70,33 @@ export function renderManualResets(resets: ManualResets, now = Date.now(), stale
     lines.push(`    Reset ${index + 1}${expiry.count > 1 ? ` (${expiry.count} resets)` : ""}  ${when}`);
   }
   return lines;
+}
+
+/** Panel and notification lines for the collected accounts, in collection order. */
+export function renderQuotaBlocks(snapshot: QuotaSnapshot, accounts: SupportedAccount[], now: number): string[] {
+  const blocks: string[] = [];
+  for (const { credential: cred, adapter } of accounts) {
+    const index = cred.auth_index;
+    const pk = providerKey(cred);
+    const status = snapshot.statuses?.get(index);
+    const wins = snapshot.windows.get(index);
+    const heading = `● ${accountName(cred)} [${pk}]${adapter.verified ? "" : " (unverified)"}`;
+    blocks.push(heading + (status?.stale ? " (cached, stale)" : ""));
+    if (wins) blocks.push(...renderWindows(wins, now));
+    const resets = snapshot.manualResets?.get(index);
+    if (resets) blocks.push(...renderManualResets(resets, now, Boolean(status?.stale || status?.manualResetsError)));
+    else if (adapter.fetchManualResets && !status?.manualResetsError) {
+      // Reload can inherit quota-only cache entries from an older extension.
+      // Show the missing metadata explicitly; never bypass admission/cooldown to fill it.
+      const refreshAt = status?.nextFetchAt;
+      const wait = refreshAt && refreshAt > now ? ` · ${formatReset(new Date(refreshAt).toISOString(), now).replace("resets", "refresh")}` : "";
+      blocks.push(`  Manual resets: n/a (pending refresh)${wait}`);
+    }
+    if (status?.manualResetsError) blocks.push(`  Manual resets unavailable: ${status.manualResetsError}`);
+    if (status?.error) blocks.push(`  failed: ${status.error}${status.retryAt ? ` · ${formatReset(new Date(status.retryAt).toISOString(), now).replace("resets", "retry")}` : ""}`);
+    else if (!wins) blocks.push("  (quota refresh pending)");
+  }
+  return blocks;
 }
 
 function shortTag(label: string): string {
@@ -210,9 +238,9 @@ export function summaryFromWins(
   return parts.length ? parts.join(theme ? theme.fg("dim", " · ") : " · ") : "n/a";
 }
 
-function accountLine(snapshot: QuotaSnapshot, cred: AuthFile, model: ModelHint, now: number, theme?: FooterTheme): string {
-  const summary = summaryFromWins(snapshot.windows.get(cred.auth_index as string) ?? [], now, theme, model);
-  const status = snapshot.statuses?.get(cred.auth_index as string);
+function accountLine(snapshot: QuotaSnapshot, cred: QuotaCredential, model: ModelHint, now: number, theme?: FooterTheme): string {
+  const summary = summaryFromWins(snapshot.windows.get(cred.auth_index) ?? [], now, theme, model);
+  const status = snapshot.statuses?.get(cred.auth_index);
   const note = status?.error ? ` · ${status.stale ? "stale; " : ""}${status.rateLimited ? "rate limited" : "refresh failed"}${status.retryAt ? compactReset(new Date(status.retryAt).toISOString(), now) : ""}` : "";
   return `${summary}${note}`;
 }

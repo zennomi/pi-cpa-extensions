@@ -7,7 +7,7 @@
  */
 import { cpaApiPost, type ApiResponse } from "../cpa/api.ts";
 import { resolveCpaApiConnection, type CpaApiConnection, type CpaEnv } from "../cpa/config.ts";
-import { CpaHttpError, retryAfterMs, type CpaFetch } from "../cpa/management.ts";
+import { CpaHttpError, INVALID_JSON_RESPONSE, retryAfterMs, type CpaFetch } from "../cpa/http.ts";
 import { errorMessage, isRecord, nonEmptyString } from "../cpa/util.ts";
 import { defaultImageDir, imageDimensions, saveImageArtifact, sniffImageMime, type ImageMimeType } from "./artifact.ts";
 import {
@@ -139,7 +139,7 @@ export async function generateImage(args: ImageGenArgs, context: ImageGenContext
     if (error instanceof Error && error.name === "TimeoutError") {
       throw new Error(`image generation timed out after ${formatDelay(timeoutMs)}`);
     }
-    if (error instanceof Error && error.message === "invalid JSON response") {
+    if (error instanceof Error && error.message === INVALID_JSON_RESPONSE) {
       throw new Error("image generation failed: CLIProxyAPI returned an invalid JSON response");
     }
     throw new Error(`image generation failed: cannot reach CLIProxyAPI at ${connection.baseUrl} (${errorMessage(error)})`);

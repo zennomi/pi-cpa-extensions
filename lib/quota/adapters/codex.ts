@@ -1,17 +1,18 @@
+import { asRecord } from "../../cpa/util.ts";
 import type { ManualResets, Win } from "../types.ts";
 import { BEARER, proxyCall, type Adapter } from "./adapter.ts";
-import { firstIso, record, resetCount, resetExpiry, toNum } from "./parse.ts";
+import { firstIso, resetCount, resetExpiry, toNum } from "./parse.ts";
 
 /** Only available Codex rate-limit reset credits, not consumed/other credit types. */
 export function parseCodexManualResets(body: string): ManualResets {
-  const data = record(JSON.parse(body));
+  const data = asRecord(JSON.parse(body));
   if (!data || !["credits", "available_count", "availableCount", "applicable_available_count", "applicableAvailableCount"].some((key) => key in data) ||
     (data.credits !== undefined && !Array.isArray(data.credits))) {
     throw new Error("Invalid Codex manual reset response");
   }
   const expiries: ManualResets["expiries"] = [];
   for (const value of (data.credits as unknown[] | undefined) ?? []) {
-    const credit = record(value);
+    const credit = asRecord(value);
     if (!credit || (credit.reset_type ?? credit.resetType) !== "codex_rate_limits" || credit.status !== "available") continue;
     expiries.push({ expiresAt: resetExpiry(credit.expires_at ?? credit.expiresAt), count: 1 });
   }
@@ -24,8 +25,6 @@ export function parseCodexManualResets(body: string): ManualResets {
 // ---- codex (VERIFIED): GET chatgpt.com/backend-api/wham/usage ----
 export function codexWindowLabel(slot: string, winSecs: number | null): string {
   if (winSecs !== null && winSecs > 0) {
-    if (winSecs === 18_000) return "5h";
-    if (winSecs === 604_800) return "weekly";
     if (winSecs % 86_400 === 0) {
       const d = winSecs / 86_400;
       return d === 7 ? "weekly" : `${d}d`;
@@ -75,8 +74,7 @@ export function parseCodexUsage(body: string, now = Date.now()): Win[] {
       }
     }
     const winSecs = toNum(r.limit_window_seconds ?? r.limitWindowSeconds);
-    const slotName = slot.replace(/_window$/, "");
-    const label = codexWindowLabel(slotName, winSecs);
+    const label = codexWindowLabel(legacy, winSecs);
     const winLimitReached =
       r.limit_reached === true ||
       r.limitReached === true ||
@@ -115,31 +113,33 @@ export function parseCodexUsage(body: string, now = Date.now()): Win[] {
   return wins;
 }
 
+const WHAM_BASE = "https://chatgpt.com/backend-api/wham";
+const CODEX_HEADERS = {
+  ...BEARER,
+  "Content-Type": "application/json",
+  "User-Agent": "codex_cli_rs/0.76.0 (Debian 13.0.0; x86_64) WindowsTerminal",
+};
+
 export const codexAdapter: Adapter = {
   verified: true,
   async fetchManualResets(base, key, cred, signal) {
     return parseCodexManualResets(await proxyCall(base, key, {
-      authIndex: cred.auth_index as string, method: "GET",
-      url: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+      authIndex: cred.auth_index, method: "GET",
+      url: `${WHAM_BASE}/rate-limit-reset-credits`,
       header: {
-        ...BEARER, "Content-Type": "application/json", Accept: "application/json",
-        "User-Agent": "codex_cli_rs/0.76.0 (Debian 13.0.0; x86_64) WindowsTerminal",
+        ...CODEX_HEADERS, Accept: "application/json",
         "OpenAI-Beta": "codex-1", Originator: "Codex Desktop",
         ...(cred.account_id ? { "Chatgpt-Account-Id": cred.account_id } : {}),
       },
     }, signal));
   },
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const body = await proxyCall(base, key, {
       authIndex,
       method: "GET",
-      url: "https://chatgpt.com/backend-api/wham/usage",
-      header: {
-        ...BEARER,
-        "Content-Type": "application/json",
-        "User-Agent": "codex_cli_rs/0.76.0 (Debian 13.0.0; x86_64) WindowsTerminal",
-      },
+      url: `${WHAM_BASE}/usage`,
+      header: CODEX_HEADERS,
     }, signal);
     return parseCodexUsage(body);
   },

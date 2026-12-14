@@ -3,12 +3,11 @@
 // Usage: node scripts/quota-smoke.mjs [--model=<model-id>]
 // Do not run while a quota 429 cooldown is active: it shares the extension's cache and admission rules.
 import assert from "node:assert/strict";
-import { resolveBaseUrl, resolveManagementKey } from "../lib/cpa/config.ts";
+import { resolveCpaConnection } from "../lib/cpa/config.ts";
 import { collectQuota } from "../lib/quota/client.ts";
 import { quotaFooter } from "../lib/quota/render.ts";
 
-const base = resolveBaseUrl();
-const key = resolveManagementKey();
+const { baseUrl: base, managementKey: key } = resolveCpaConnection();
 console.log("baseUrl:", base);
 console.log("managementKey:", key ? "configured" : "NONE");
 if (!key) process.exit(1);

@@ -9,7 +9,7 @@ import { closeSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, re
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { record } from "./adapters/parse.ts";
+import { isRecord } from "../cpa/util.ts";
 import { LOCK_STALE_MS, QUOTA_TTL_MS } from "./constants.ts";
 import type { CredentialModels, ManualResets, Win } from "./types.ts";
 
@@ -262,13 +262,13 @@ export function createSharedStore(root: string | false, clock: () => number) {
 }
 
 function validDiskAccount(disk?: DiskAccount): disk is DiskAccount {
-  if (!record(disk) || disk?.version !== 1 || !timestamp(disk.retryAt) || !Number.isSafeInteger(disk.failures) || disk.failures < 0) return false;
+  if (!isRecord(disk) || disk?.version !== 1 || !timestamp(disk.retryAt) || !Number.isSafeInteger(disk.failures) || disk.failures < 0) return false;
   if (disk.windows !== undefined && (!Array.isArray(disk.windows) || !disk.windows.every((w) =>
     w && typeof w.label === "string" && (w.remainingPct === null || finiteNumber(w.remainingPct)) &&
     (w.resetIso === null || typeof w.resetIso === "string") &&
     ["tag", "group", "unit", "model"].every((field) => w[field as keyof Win] === undefined || typeof w[field as keyof Win] === "string") &&
     ["used", "limit"].every((field) => w[field as keyof Win] == null || finiteNumber(w[field as keyof Win]))))) return false;
-  if (disk.manualResets !== undefined && (!record(disk.manualResets) ||
+  if (disk.manualResets !== undefined && (!isRecord(disk.manualResets) ||
     (disk.manualResets.availableCount !== null && !finiteNumber(disk.manualResets.availableCount)) ||
     !Array.isArray(disk.manualResets.expiries) || !disk.manualResets.expiries.every((e) => e && finiteNumber(e.count) &&
       (e.expiresAt === null || typeof e.expiresAt === "string")))) return false;
@@ -291,7 +291,7 @@ export function mergeAccount(entry: AccountCache, disk?: DiskAccount): void {
 }
 
 function validDiskRoutes(disk?: DiskRoutes): disk is DiskRoutes {
-  if (!record(disk) || disk?.version !== 1 || !timestamp(disk.routesAt) || !timestamp(disk.routeAttemptAt) || !timestamp(disk.routeRetryAt)) return false;
+  if (!isRecord(disk) || disk?.version !== 1 || !timestamp(disk.routesAt) || !timestamp(disk.routeAttemptAt) || !timestamp(disk.routeRetryAt)) return false;
   if (disk.routes !== undefined && !validRoutes(disk.routes)) return false;
   if ((disk.routeFetchingUntil !== undefined && !timestamp(disk.routeFetchingUntil)) ||
     (disk.routeOwner !== undefined && typeof disk.routeOwner !== "string") ||
@@ -312,7 +312,7 @@ export function mergeRoutes(cache: ProxyCache, disk?: DiskRoutes): void {
 }
 
 function validDiskManagement(disk?: DiskManagement): disk is DiskManagement {
-  return Boolean(record(disk) && disk?.version === 1 && timestamp(disk.managementUntil) && Number.isSafeInteger(disk.managementFailures) && disk.managementFailures >= 0 &&
+  return Boolean(isRecord(disk) && disk?.version === 1 && timestamp(disk.managementUntil) && Number.isSafeInteger(disk.managementFailures) && disk.managementFailures >= 0 &&
     (disk.managementError === undefined || typeof disk.managementError === "string"));
 }
 
@@ -323,6 +323,11 @@ export function mergeManagement(cache: ProxyCache, disk?: DiskManagement): void 
     cache.managementError = disk.managementError ? new Error(disk.managementError) : undefined;
     cache.managementFailures = disk.managementFailures;
   }
+}
+
+export function diskManagement(cache: ProxyCache): DiskManagement {
+  return { version: 1, managementUntil: cache.managementUntil, managementFailures: cache.managementFailures,
+    managementError: cache.managementError?.message };
 }
 
 export function diskAccount(entry: AccountCache): DiskAccount {

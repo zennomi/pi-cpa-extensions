@@ -49,14 +49,14 @@ export interface ImageRequestBody {
   size: string;
 }
 
-export interface InputImageInfo {
+export type InputImageInfo = {
   source: "path" | "conversation";
   /** Absolute path, for `referenced_image_paths`. */
   path?: string;
   mimeType: ImageMimeType;
   bytes: number;
   sha256: string;
-}
+};
 
 export interface PreparedImageRequest {
   operation: ImageOperation;

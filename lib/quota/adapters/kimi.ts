@@ -8,7 +8,7 @@ import { firstIso, toNum } from "./parse.ts";
 export const kimiAdapter: Adapter = {
   verified: true,
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const body = await proxyCall(base, key, {
       authIndex, method: "GET", url: "https://api.kimi.com/coding/v1/usages", header: { ...BEARER },
     }, signal);

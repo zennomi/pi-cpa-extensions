@@ -43,7 +43,7 @@ export function parseQuotaSummary(body: string): Win[] {
 export const antigravityAdapter: Adapter = {
   verified: true,
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const header = { ...BEARER, "Content-Type": "application/json", "User-Agent": ANTIGRAVITY_UA };
     // project id comes from the auth-files listing; discover via loadCodeAssist if absent
     let project = cred.project_id;

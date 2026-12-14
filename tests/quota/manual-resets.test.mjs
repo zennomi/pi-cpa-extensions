@@ -17,11 +17,7 @@ const credit = (expires_at, extra = {}) => ({ reset_type: "codex_rate_limits", s
 const grant = (ends_at, left = 1, total = left) => ({ ends_at, resets_left: left, resets_total: total });
 const claudeBody = { cedar_ember: { eligible: true, grants: dates.map((date) => grant(date)) } };
 const codexBody = { available_count: 3, credits: dates.map((date) => credit(date)) };
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-};
+
 
 function setup(t, files) {
   let now = NOW;
@@ -215,7 +211,7 @@ test("management 429 during reset read prevents later accounts and survives repe
 
 test("cancellation after usage prevents the subsequent metadata read", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
   const controller = new AbortController();
   const pending = h.collect(controller.signal);
@@ -231,7 +227,7 @@ test("cancellation after usage prevents the subsequent metadata read", async (t)
 
 test("one cancelled subscriber cannot abort another subscriber's reset read", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.resetGate = gate.promise;
   const controller = new AbortController();
   const first = h.collect(controller.signal);
@@ -250,7 +246,7 @@ test("one cancelled subscriber cannot abort another subscriber's reset read", as
 
 test("last subscriber cancellation discards late metadata and prevents the next account", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.resetGate = gate.promise;
   const controller = new AbortController();
   const pending = h.collect(controller.signal);

@@ -3,51 +3,55 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  ANTIGRAVITY_UA,
+  adapterFor,
   kiroWindowLabel,
   parseClaudeUsage,
   parseCodexUsage,
   parseKiroUsage,
-  parseQuotaSummary,
 } from "../../lib/quota/adapters/index.ts";
 import { collectQuota, createQuotaClient } from "../../lib/quota/client.ts";
 import { formatReset, quotaFooter, renderWindows, selectBestGroup, summaryFromWins } from "../../lib/quota/render.ts";
 import { authIndexFromHeaders, isProxyModel, resolveModelAuth } from "../../lib/quota/routing.ts";
 
-// Make the legacy smoke checks fail the test instead of only printing a warning.
-console.assert = (condition, message) => assert.ok(condition, message);
+const now = Date.parse("2026-08-19T09:00:00Z");
+const mockTheme = { fg: (color, text) => `<${color}>${text}</${color}>` };
+const wins = [
+  { label: "5-hour (session)", remainingPct: 64, resetIso: "2026-08-19T11:50:00Z" },
+  { label: "7-day (weekly)", remainingPct: 95, resetIso: "2026-08-25T03:00:00Z" },
+];
+const expectedFooter = "5h ━━━━── 64% ↻2h50m · 7d ━━━━━━ 95% ↻5d18h";
+const routes = [
+  { credential: { id: "c1", name: "c1.json", provider: "claude", auth_index: "1111111111111111" }, modelIds: ["claude-opus-5.5", "claude-sonnet-4-6", "friendly-alias"] },
+  { credential: { id: "a1", name: "a1.json", provider: "antigravity", auth_index: "2222222222222222" }, modelIds: ["claude-sonnet-4-6", "gpt-oss-120b"] },
+  { credential: { id: "o1", name: "o1.json", provider: "codex", auth_index: "3333333333333333" }, modelIds: ["gpt-5.6-terra"] },
+  { credential: { id: "k1", name: "k1.json", provider: "kiro", auth_index: "4444444444444444" }, modelIds: ["kiro/auto", "qwen3-coder-next"] },
+];
+const sameProvider = [...routes, { credential: { ...routes[0].credential, auth_index: "5555555555555555", name: "second.json" }, modelIds: ["friendly-alias"] }];
 
-test("offline formatter, parser and routing units", async () => {
-  // formatReset unit checks
-  const now = Date.parse("2026-08-19T09:00:00Z");
-  console.assert(formatReset(null, now) === "—", "null reset");
-  console.assert(formatReset("2026-08-19T08:00:00Z", now) === "resets now", "past reset");
-  console.assert(/^resets in /.test(formatReset("2026-08-19T11:50:00Z", now)), "future reset");
+test("quota meters display session and weekly windows, limits and tones", () => {
+  assert.equal(formatReset(null, now), "—", "null reset");
+  assert.equal(formatReset("2026-08-19T08:00:00Z", now), "resets now", "past reset");
+  assert.ok(/^resets in /.test(formatReset("2026-08-19T11:50:00Z", now)), "future reset");
 
-  // renderWindows / summaryFromWins unit checks
-  const wins = [
-    { label: "5-hour (session)", remainingPct: 64, resetIso: "2026-08-19T11:50:00Z" },
-    { label: "7-day (weekly)", remainingPct: 95, resetIso: "2026-08-25T03:00:00Z" },
-  ];
-  const expectedFooter = "5h ━━━━── 64% ↻2h50m · 7d ━━━━━━ 95% ↻5d18h";
-  console.assert(summaryFromWins(wins, now) === expectedFooter, "plain footer");
-  console.assert(summaryFromWins([...wins].reverse(), now) === expectedFooter, "5h then weekly footer order");
-  console.assert(renderWindows(wins, now)[0].includes("36% used · 64% left"), "render used/left");
+  assert.equal(summaryFromWins(wins, now), expectedFooter, "plain footer");
+  assert.equal(summaryFromWins([...wins].reverse(), now), expectedFooter, "5h then weekly footer order");
+  assert.ok(renderWindows(wins, now)[0].includes("36% used · 64% left"), "render used/left");
 
-  const mockTheme = { fg: (color, text) => `<${color}>${text}</${color}>` };
   const themedHealthy = summaryFromWins(wins, now, mockTheme);
-  console.assert(themedHealthy.includes("<success>━━━━</success><dim>──</dim> <success>64%</success>"), "healthy footer tone");
+  assert.ok(themedHealthy.includes("<success>━━━━</success><dim>──</dim> <success>64%</success>"), "healthy footer tone");
   const themedWarning = summaryFromWins([{ label: "5h", remainingPct: 30, resetIso: null }], now, mockTheme);
-  console.assert(themedWarning.includes("<warning>━━</warning><dim>────</dim> <warning>30%</warning>"), "warning footer tone");
+  assert.ok(themedWarning.includes("<warning>━━</warning><dim>────</dim> <warning>30%</warning>"), "warning footer tone");
   const themedCritical = summaryFromWins([{ label: "5h", remainingPct: 10, resetIso: null }], now, mockTheme);
-  console.assert(themedCritical.includes("<error>━</error><dim>─────</dim> <error>10%</error>"), "critical footer tone");
-  console.assert(summaryFromWins([{ label: "unknown", remainingPct: null, resetIso: null }], now) === "n/a", "null footer window");
-  console.assert(
+  assert.ok(themedCritical.includes("<error>━</error><dim>─────</dim> <error>10%</error>"), "critical footer tone");
+  assert.equal(summaryFromWins([{ label: "unknown", remainingPct: null, resetIso: null }], now), "n/a", "null footer window");
+  assert.ok(
     summaryFromWins([...wins, { label: "1h", remainingPct: 50, resetIso: null }], now).includes("1h") === false,
     "footer only shows two windows",
   );
-  console.assert(summaryFromWins([{ label: "5h", remainingPct: 125, resetIso: "2026-08-19T14:00:00Z" }], now) === "5h ━━━━━━ 100%", "clamped footer quota");
-  // Claude's new limits[] exposes Fable even when the legacy key is null.
+  assert.equal(summaryFromWins([{ label: "5h", remainingPct: 125, resetIso: "2026-08-19T14:00:00Z" }], now), "5h ━━━━━━ 100%", "clamped footer quota");
+});
+
+test("Claude scoped limits appear for matching models and stay account-specific", () => {
   const claudeUsage = {
     five_hour: { utilization: 19, resets_at: "2026-08-19T11:50:00Z" },
     seven_day: { utilization: 42, resets_at: "2026-08-25T03:00:00Z" },
@@ -95,13 +99,16 @@ test("offline formatter, parser and routing units", async () => {
   assert.equal(parseClaudeUsage(JSON.stringify({ limits: [{ ...claudeUsage.limits[2], percent: "50" }] }))[0].remainingPct, 50);
   assert.throws(() => parseClaudeUsage("null"), /Invalid Claude usage/);
   assert.throws(() => parseClaudeUsage("not-json"));
-  // Routing comes from credentials' registered IDs, never model family/provider-name guesses.
-  const routes = [
-    { credential: { id: "c1", name: "c1.json", provider: "claude", auth_index: "1111111111111111" }, modelIds: ["claude-opus-5.5", "claude-sonnet-4-6", "friendly-alias"] },
-    { credential: { id: "a1", name: "a1.json", provider: "antigravity", auth_index: "2222222222222222" }, modelIds: ["claude-sonnet-4-6", "gpt-oss-120b"] },
-    { credential: { id: "o1", name: "o1.json", provider: "codex", auth_index: "3333333333333333" }, modelIds: ["gpt-5.6-terra"] },
-    { credential: { id: "k1", name: "k1.json", provider: "kiro", auth_index: "4444444444444444" }, modelIds: ["kiro/auto", "qwen3-coder-next"] },
-  ];
+  const fableSnapshot = { base: "http://proxy", routes: [
+    { ...sameProvider[0], modelIds: ["claude-fable-5-2"] },
+    { ...sameProvider.at(-1), modelIds: ["claude-fable-5-2"] },
+  ], windows: new Map([["1111111111111111", claudeWins], ["5555555555555555", usedFable]]) };
+  const accountsFable = quotaFooter(fableSnapshot, "claude-fable-5-2", "5555555555555555", now);
+  assert.match(accountsFable.split("\n")[0], /^● second.json.*Fable ━───── 10%/);
+  assert.match(accountsFable.split("\n")[1], /Fable ━━━━━━ 100%/);
+});
+
+test("routing resolves registry candidates and traces without guessing", () => {
   assert.equal(resolveModelAuth("claude-opus-5.5", routes).credential.provider, "claude");
   assert.equal(resolveModelAuth("gpt-5.6-terra", routes).credential.provider, "codex");
   assert.equal(resolveModelAuth("gpt-oss-120b", routes).credential.provider, "antigravity");
@@ -119,7 +126,7 @@ test("offline formatter, parser and routing units", async () => {
   const disabledRoute = { credential: { ...routes[0].credential, disabled: true }, modelIds: null };
   assert.equal(resolveModelAuth("gpt-5.6-terra", [routes[2], disabledRoute]).credential.provider, "codex");
   assert.equal(resolveModelAuth("friendly-alias", [disabledRoute], "1111111111111111").kind, "unknown");
-  const sameProvider = [...routes, { credential: { ...routes[0].credential, auth_index: "5555555555555555", name: "second.json" }, modelIds: ["friendly-alias"] }];
+
   assert.deepEqual(resolveModelAuth("friendly-alias", sameProvider), { kind: "ambiguous", providers: ["claude"], count: 2 });
   const snapshot = { base: "http://proxy", routes: sameProvider, windows: new Map([
     ["1111111111111111", wins], ["5555555555555555", [{ label: "5h", remainingPct: 12, resetIso: null }]],
@@ -168,15 +175,9 @@ test("offline formatter, parser and routing units", async () => {
     "use the traced account's email and quota even when the registry advertises different candidates");
   assert.equal(quotaFooter(snapshot, "gpt-5.6-terra", null, now), "codex n/a", "never fall back when selected quota is missing");
   assert.equal(quotaFooter(snapshot, "friendly-alias", "deleted-auth", now), "auth unknown");
+});
 
-  const fableSnapshot = { ...snapshot, routes: [
-    { ...sameProvider[0], modelIds: ["claude-fable-5-2"] },
-    { ...sameProvider.at(-1), modelIds: ["claude-fable-5-2"] },
-  ], windows: new Map([["1111111111111111", claudeWins], ["5555555555555555", usedFable]]) };
-  const accountsFable = quotaFooter(fableSnapshot, "claude-fable-5-2", "5555555555555555", now);
-  assert.match(accountsFable.split("\n")[0], /^● second.json.*Fable ━───── 10%/);
-  assert.match(accountsFable.split("\n")[1], /Fable ━━━━━━ 100%/);
-
+test("trace headers and endpoint matching identify the proxy", () => {
   const trace = "20261008235959-2222222222222222-0199b012-3456-7890-abcd-0123456789ab";
   assert.equal(authIndexFromHeaders({ "X-CPA-TRACE-ID": trace }), "2222222222222222");
   assert.equal(authIndexFromHeaders({ "x-cpa-trace-id": trace }), "2222222222222222");
@@ -192,11 +193,12 @@ test("offline formatter, parser and routing units", async () => {
   assert.ok(!isProxyModel({ baseUrl: "https://proxy.example/cpa-other/v1" }, "https://proxy.example/cpa"));
   assert.ok(!isProxyModel({ baseUrl: "invalid" }, "http://127.0.0.1:8317"));
   assert.ok(!isProxyModel({ id: "claude-sonnet" }, "http://127.0.0.1:8317"));
+});
 
-  // kiroWindowLabel unit checks
-  console.assert(kiroWindowLabel("Credits", "Plan") === "monthly credits", "kiro default plan label");
-  console.assert(kiroWindowLabel("Credits", "Free trial") === "credits · free trial", "kiro free trial label");
-  console.assert(kiroWindowLabel("Account Pool", "Monthly") === "Account Pool · Monthly", "kiro custom group label");
+test("Kiro buckets normalize to labeled usage windows", () => {
+  assert.equal(kiroWindowLabel("Credits", "Plan"), "monthly credits", "kiro default plan label");
+  assert.equal(kiroWindowLabel("Credits", "Free trial"), "credits · free trial", "kiro free trial label");
+  assert.equal(kiroWindowLabel("Account Pool", "Monthly"), "Account Pool · Monthly", "kiro custom group label");
 
   // parseKiroUsage unit checks:
   // 1. Live observed shape: subscription, summary used_0/limit_0, groups with Credits/Plan
@@ -215,16 +217,16 @@ test("offline formatter, parser and routing units", async () => {
       },
     ],
   }));
-  console.assert(kiroLive.length === 1, "kiro live length");
-  console.assert(kiroLive[0].label === "monthly credits", "kiro live label");
-  console.assert(Math.abs((kiroLive[0].remainingPct ?? 0) - 98.645) < 0.001, "kiro live remainingPct");
-  console.assert(kiroLive[0].used === 27.1 && kiroLive[0].limit === 2000 && kiroLive[0].unit === "invocations", "kiro live metrics");
-  console.assert(kiroLive[0].resetIso === "2026-11-01T00:00:00Z", "kiro live resetIso");
+  assert.equal(kiroLive.length, 1, "kiro live length");
+  assert.equal(kiroLive[0].label, "monthly credits", "kiro live label");
+  assert.ok(Math.abs((kiroLive[0].remainingPct ?? 0) - 98.645) < 0.001, "kiro live remainingPct");
+  assert.ok(kiroLive[0].used === 27.1 && kiroLive[0].limit === 2000 && kiroLive[0].unit === "invocations", "kiro live metrics");
+  assert.equal(kiroLive[0].resetIso, "2026-11-01T00:00:00Z", "kiro live resetIso");
 
   // renderWindows with Kiro metrics: should display percentage, used/limit, remaining absolute, and reset countdown
   const renderedKiro = renderWindows(kiroLive, now)[0];
-  console.assert(renderedKiro.includes("1% used · 99% left (27.1/2000 invocations · 1972.9 left)"), "kiro render detail formatting");
-  console.assert(summaryFromWins(kiroLive, now).includes("monthly ━━━━━━ 99%"), "kiro footer compact percentage");
+  assert.ok(renderedKiro.includes("1% used · 99% left (27.1/2000 invocations · 1972.9 left)"), "kiro render detail formatting");
+  assert.ok(summaryFromWins(kiroLive, now).includes("monthly ━━━━━━ 99%"), "kiro footer compact percentage");
 
   // 2. Exhausted quota (0% remaining fraction)
   const kiroExhausted = parseKiroUsage(JSON.stringify({
@@ -241,8 +243,8 @@ test("offline formatter, parser and routing units", async () => {
       },
     ],
   }));
-  console.assert(kiroExhausted.length === 1 && kiroExhausted[0].remainingPct === 0, "kiro exhausted remainingPct 0 preserved");
-  console.assert(renderWindows(kiroExhausted, now)[0].includes("100% used · 0% left (50/50 invocations · 0 left)"), "kiro exhausted render");
+  assert.ok(kiroExhausted.length === 1 && kiroExhausted[0].remainingPct === 0, "kiro exhausted remainingPct 0 preserved");
+  assert.ok(renderWindows(kiroExhausted, now)[0].includes("100% used · 0% left (50/50 invocations · 0 left)"), "kiro exhausted render");
 
   // 3. Fallback when summary array is missing but bucket description has "used / limit unit"
   const kiroFallback = parseKiroUsage(JSON.stringify({
@@ -255,9 +257,9 @@ test("offline formatter, parser and routing units", async () => {
       },
     ],
   }));
-  console.assert(kiroFallback.length === 1, "kiro fallback parsed");
-  console.assert(kiroFallback[0].used === 15 && kiroFallback[0].limit === 100 && kiroFallback[0].unit === "requests", "kiro description parsed");
-  console.assert(kiroFallback[0].remainingPct === 85, "kiro fallback calculated remainingPct");
+  assert.equal(kiroFallback.length, 1, "kiro fallback parsed");
+  assert.ok(kiroFallback[0].used === 15 && kiroFallback[0].limit === 100 && kiroFallback[0].unit === "requests", "kiro description parsed");
+  assert.equal(kiroFallback[0].remainingPct, 85, "kiro fallback calculated remainingPct");
 
   // 4. Multiple buckets (Plan + Free trial)
   const kiroMulti = parseKiroUsage(JSON.stringify({
@@ -277,29 +279,31 @@ test("offline formatter, parser and routing units", async () => {
       },
     ],
   }));
-  console.assert(kiroMulti.length === 2, "kiro multi length");
-  console.assert(kiroMulti[0].label === "monthly credits" && kiroMulti[1].label === "credits · free trial", "kiro multi labels");
+  assert.equal(kiroMulti.length, 2, "kiro multi length");
+  assert.ok(kiroMulti[0].label === "monthly credits" && kiroMulti[1].label === "credits · free trial", "kiro multi labels");
+});
 
-  // 100% remaining should NOT display a countdown (avoids sliding resetTime illusion like ↻4h59m)
+test("full meters hide countdowns and tagged limits remain visible", () => {
   const fullWins = [
     { label: "5-hour (session)", remainingPct: 100, resetIso: "2026-08-19T14:00:00Z" },
   ];
-  console.assert(summaryFromWins(fullWins, now) === "5h ━━━━━━ 100%", "footer full quota");
-  console.assert(renderWindows(fullWins, now)[0].includes("100% left · —"), "render full reset");
+  assert.equal(summaryFromWins(fullWins, now), "5h ━━━━━━ 100%", "footer full quota");
+  assert.ok(renderWindows(fullWins, now)[0].includes("100% left · —"), "render full reset");
   // rounding hole: 99.96% displays as 100% and must also hide the (sliding) countdown
   const nearFull = [
     { label: "5-hour (session)", remainingPct: 99.96, resetIso: "2026-08-19T14:00:00Z" },
   ];
-  console.assert(summaryFromWins(nearFull, now) === "5h ━━━━━━ 100%", "footer near-full quota");
+  assert.equal(summaryFromWins(nearFull, now), "5h ━━━━━━ 100%", "footer near-full quota");
 
   // tag unit checks (e.g. limit reached)
   const taggedWins = [
     { label: "30d", remainingPct: 0, resetIso: "2026-08-26T09:00:00Z", tag: "limit reached" },
   ];
-  console.assert(summaryFromWins(taggedWins, now) === "30d ────── 0% ↻7d0h (limit reached)", "footer tagged");
-  console.assert(renderWindows(taggedWins, now)[0].includes("100% used · 0% left · resets in 7d 0h · limit reached"), "render tagged");
+  assert.equal(summaryFromWins(taggedWins, now), "30d ────── 0% ↻7d0h (limit reached)", "footer tagged");
+  assert.ok(renderWindows(taggedWins, now)[0].includes("100% used · 0% left · resets in 7d 0h · limit reached"), "render tagged");
+});
 
-  // Antigravity multi-group unit checks
+test("Antigravity footer selects the model group and distinct windows", async (t) => {
   const agJson = JSON.stringify({
     groups: [
       {
@@ -318,27 +322,33 @@ test("offline formatter, parser and routing units", async () => {
       },
     ],
   });
-  // Upstream omits the Gemini group for the legacy antigravity/cli UA; keep the panel UA.
-  assert.match(ANTIGRAVITY_UA, /^antigravity\/hub\//);
-  const agWins = parseQuotaSummary(agJson);
-  console.assert(agWins.length === 4, "antigravity parse length");
-  console.assert(agWins[0].group === "Gemini Models", "antigravity group parsed");
-  console.assert(selectBestGroup(agWins) === "Gemini Models", "antigravity defaults to used group");
-  console.assert(selectBestGroup(agWins, "gemini-3.8-flash-high") === "Gemini Models", "antigravity model hint gemini");
-  console.assert(selectBestGroup(agWins, "claude-sonnet-4-6") === "Claude and GPT models", "antigravity model hint claude");
-  console.assert(selectBestGroup(agWins, "gpt-5.5") === "Claude and GPT models", "antigravity model hint gpt");
+  let sentHeaders;
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    sentHeaders = new Headers(JSON.parse(init.body).header);
+    return Response.json({ status_code: 200, body: agJson });
+  });
+  const credential = { provider: "antigravity", auth_index: "ag", project_id: "offline-project" };
+  const agWins = await adapterFor(credential).fetch("http://mock", "offline-key", credential);
+  // Upstream omits the Gemini group for the legacy antigravity/cli UA.
+  assert.match(sentHeaders.get("user-agent"), /^antigravity\/hub\//);
+  assert.equal(agWins.length, 4, "antigravity parse length");
+  assert.equal(agWins[0].group, "Gemini Models", "antigravity group parsed");
+  assert.equal(selectBestGroup(agWins), "Gemini Models", "antigravity defaults to used group");
+  assert.equal(selectBestGroup(agWins, "gemini-3.8-flash-high"), "Gemini Models", "antigravity model hint gemini");
+  assert.equal(selectBestGroup(agWins, "claude-sonnet-4-6"), "Claude and GPT models", "antigravity model hint claude");
+  assert.equal(selectBestGroup(agWins, "gpt-5.5"), "Claude and GPT models", "antigravity model hint gpt");
 
   // Multi-group footer: must show 5h + 7d for the chosen group (never two 5h windows!)
   const agFooterDefault = summaryFromWins(agWins, now);
-  console.assert(agFooterDefault.includes("5h") && agFooterDefault.includes("7d"), "ag footer shows 5h and 7d");
-  console.assert(!agFooterDefault.includes("100%"), "ag footer chooses used group");
-  console.assert(
+  assert.ok(agFooterDefault.includes("5h") && agFooterDefault.includes("7d"), "ag footer shows 5h and 7d");
+  assert.ok(!agFooterDefault.includes("100%"), "ag footer chooses used group");
+  assert.ok(
     (agFooterDefault.match(/5h/g) || []).length === 1,
     "ag footer never duplicates 5h window",
   );
 
   const agFooterClaude = summaryFromWins(agWins, now, undefined, "claude-sonnet-4-6");
-  console.assert(agFooterClaude === "5h ━━━━━━ 100% · 7d ━━━━━━ 100%", "ag claude group footer");
+  assert.equal(agFooterClaude, "5h ━━━━━━ 100% · 7d ━━━━━━ 100%", "ag claude group footer");
 
   // Deduplication check: even if arbitrary duplicate 5h windows exist without group, 5h is not duplicated
   const dupWins = [
@@ -347,10 +357,11 @@ test("offline formatter, parser and routing units", async () => {
     { label: "7-day (C)", remainingPct: 90, resetIso: "2026-08-25T03:00:00Z" },
   ];
   const dupFooter = summaryFromWins(dupWins, now);
-  console.assert((dupFooter.match(/5h/g) || []).length === 1, "dupWins never duplicates 5h");
-  console.assert(dupFooter.includes("7d"), "dupWins includes 7d");
+  assert.ok((dupFooter.match(/5h/g) || []).length === 1, "dupWins never duplicates 5h");
+  assert.ok(dupFooter.includes("7d"), "dupWins includes 7d");
+});
 
-  // parseCodexUsage unit checks:
+test("Codex normalizes current, exhausted and legacy usage windows", () => {
   // 1. Current shape (Plus/Team): rate_limit, primary_window/secondary_window, reset_after_seconds
   const codexPlus = parseCodexUsage(JSON.stringify({
     plan_type: "plus",
@@ -361,10 +372,10 @@ test("offline formatter, parser and routing units", async () => {
       secondary_window: { used_percent: 16, limit_window_seconds: 604800, reset_after_seconds: 398155 },
     },
   }), now);
-  console.assert(codexPlus.length === 2, "codex plus length");
-  console.assert(codexPlus[0].label === "5h" && codexPlus[0].remainingPct === 99, "codex plus 5h");
-  console.assert(codexPlus[1].label === "weekly" && codexPlus[1].remainingPct === 84, "codex plus weekly");
-  console.assert(codexPlus[0].tag === undefined, "codex plus tag");
+  assert.equal(codexPlus.length, 2, "codex plus length");
+  assert.ok(codexPlus[0].label === "5h" && codexPlus[0].remainingPct === 99, "codex plus 5h");
+  assert.ok(codexPlus[1].label === "weekly" && codexPlus[1].remainingPct === 84, "codex plus weekly");
+  assert.equal(codexPlus[0].tag, undefined, "codex plus tag");
 
   // 2. Exhausted Free shape: allowed=false, limit_reached=true, secondary_window=null
   const codexFree = parseCodexUsage(JSON.stringify({
@@ -376,9 +387,9 @@ test("offline formatter, parser and routing units", async () => {
       secondary_window: null,
     },
   }), now);
-  console.assert(codexFree.length === 1, "codex free length");
-  console.assert(codexFree[0].label === "30d" && codexFree[0].remainingPct === 0, "codex free 30d");
-  console.assert(codexFree[0].tag === "limit reached", "codex free tag");
+  assert.equal(codexFree.length, 1, "codex free length");
+  assert.ok(codexFree[0].label === "30d" && codexFree[0].remainingPct === 0, "codex free 30d");
+  assert.equal(codexFree[0].tag, "limit reached", "codex free tag");
 
   // 3. Legacy shape: rate_limits, primary, secondary, resets_in_seconds
   const codexLegacy = parseCodexUsage(JSON.stringify({
@@ -387,10 +398,12 @@ test("offline formatter, parser and routing units", async () => {
       secondary: { used_percent: 20, resets_in_seconds: 3600 },
     },
   }), now);
-  console.assert(codexLegacy.length === 2, "codex legacy length");
-  console.assert(codexLegacy[0].label === "5h" && codexLegacy[0].remainingPct === 90, "codex legacy 5h");
-  console.assert(codexLegacy[1].label === "weekly" && codexLegacy[1].remainingPct === 80, "codex legacy weekly");
+  assert.equal(codexLegacy.length, 2, "codex legacy length");
+  assert.ok(codexLegacy[0].label === "5h" && codexLegacy[0].remainingPct === 90, "codex legacy 5h");
+  assert.ok(codexLegacy[1].label === "weekly" && codexLegacy[1].remainingPct === 80, "codex legacy weekly");
+});
 
+test("quota collection renders the discovered accounts and selected model", async () => {
   const originalFetch = globalThis.fetch;
   const offlineOptions = { client: createQuotaClient({ cacheDir: false }) };
   try {
@@ -439,19 +452,19 @@ test("offline formatter, parser and routing units", async () => {
       throw new Error(`Unexpected mocked request: ${url}`);
     };
     const mocked = await collectQuota("http://mock", "test-key", now, null, undefined, "friendly-alias", offlineOptions);
-    console.assert(mocked.footer.startsWith("claude 5h ━━━━── 64%"), "registry-selected footer");
+    assert.ok(mocked.footer.startsWith("claude 5h ━━━━── 64%"), "registry-selected footer");
     assert.equal((await collectQuota("http://mock", "test-key", now, null, undefined, "unknown", offlineOptions)).footer, "auth unknown");
-    console.assert(mocked.blocks[0] === "● user@example.com [claude]", "mocked credential rendering");
+    assert.equal(mocked.blocks[0], "● user@example.com [claude]", "mocked credential rendering");
     const kiroHeading = mocked.blocks.indexOf("● Kiro Account [kiro]");
-    console.assert(kiroHeading > 0, "mocked kiro credential rendering");
-    console.assert(mocked.blocks[kiroHeading + 1].includes("monthly credits"), "mocked kiro window rendering");
-    console.assert(mocked.blocks[kiroHeading + 1].includes("27.1/2000 invocations"), "mocked kiro detail rendering");
+    assert.ok(kiroHeading > 0, "mocked kiro credential rendering");
+    assert.ok(mocked.blocks[kiroHeading + 1].includes("monthly credits"), "mocked kiro window rendering");
+    assert.ok(mocked.blocks[kiroHeading + 1].includes("27.1/2000 invocations"), "mocked kiro detail rendering");
 
     const mockedKiro = await collectQuota("http://mock", "test-key", now, null, undefined, "kiro/auto", offlineOptions);
-    console.assert(mockedKiro.footer.startsWith("kiro monthly ━━━━━━ 99%"), "kiro model selection footer");
+    assert.ok(mockedKiro.footer.startsWith("kiro monthly ━━━━━━ 99%"), "kiro model selection footer");
 
     const themedMocked = await collectQuota("http://mock", "test-key", now, "claude-1", mockTheme, undefined, offlineOptions);
-    console.assert(themedMocked.footer.startsWith("claude <dim>5h </dim>"), "theme forwarded through quota collection");
+    assert.ok(themedMocked.footer.startsWith("claude <dim>5h </dim>"), "theme forwarded through quota collection");
   } finally {
     globalThis.fetch = originalFetch;
   }

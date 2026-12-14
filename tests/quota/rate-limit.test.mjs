@@ -17,11 +17,7 @@ const C = "1111111111111111";
 const O = "2222222222222222";
 const BASE = "http://mock-rate-limit";
 const KEY = "offline-not-a-secret";
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-};
+
 
 function setup(t, two = false) {
   let now = Date.parse("2026-10-08T12:00:00Z");
@@ -100,7 +96,7 @@ test("concurrent force and normal refresh join the same account flight", async (
   const h = setup(t);
   await h.collect();
   h.advance(30_000);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.quotaGate = gate.promise;
   const force = h.collect(undefined, { force: true });
   await setImmediate();
@@ -148,7 +144,7 @@ test("cancelling a force subscriber leaves a normal subscriber's fetch alive", a
   const h = setup(t);
   await h.collect();
   h.advance(30_000);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.quotaGate = gate.promise;
   const controller = new AbortController();
   const force = h.collect(controller.signal, { force: true });
@@ -298,8 +294,8 @@ test("concurrent management 429 responses never shorten an existing cooldown", a
   h.mode = "outer429";
   h.retryAfterByAuth.set(C, "3600");
   h.retryAfterByAuth.set(O, "600");
-  const cGate = deferred();
-  const oGate = deferred();
+  const cGate = Promise.withResolvers();
+  const oGate = Promise.withResolvers();
   h.quotaGates.set(C, cGate.promise);
   h.quotaGates.set(O, oGate.promise);
   const cRequest = h.collect();
@@ -332,7 +328,7 @@ test("management 429 during discovery establishes a shared cooldown without any 
 
 test("cancelled discovery cannot start registry or upstream requests, even if fetch ignores abort", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.listGate = gate.promise;
   const controller = new AbortController();
   const pending = h.collect(controller.signal);
@@ -349,7 +345,7 @@ test("cancelled discovery cannot start registry or upstream requests, even if fe
 
 test("cancelled collection never starts the next account", async (t) => {
   const h = setup(t, true);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.quotaGate = gate.promise;
   const controller = new AbortController();
   const pending = h.collect(controller.signal);
@@ -369,7 +365,7 @@ test("cancelled collection never starts the next account", async (t) => {
 
 test("cancelling one subscriber does not abort a shared fetch needed by another", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.quotaGate = gate.promise;
   const controller = new AbortController();
   const first = h.collect(controller.signal);

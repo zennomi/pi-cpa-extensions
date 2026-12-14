@@ -76,7 +76,7 @@ export function parseKiroUsage(body: string | Record<string, unknown>): Win[] {
 export const kiroAdapter: Adapter = {
   verified: true,
   async fetch(base, key, cred, signal) {
-    const authIndex = cred.auth_index as string;
+    const authIndex = cred.auth_index;
     const res = await managementPost<Record<string, unknown>>(base, key, "quota/fetch", {
       auth_index: authIndex,
     }, { signal });

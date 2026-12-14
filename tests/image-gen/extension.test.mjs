@@ -97,9 +97,9 @@ test("failures return isError with the safe message and no retries", async (t) =
   const result = await tool.execute("call-ext-3", { prompt: "x" }, undefined, undefined, ctx());
   assert.equal(calls.length, 1);
   assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /^image generation failed: CLIProxyAPI returned HTTP 429: usage limit\. Image generation usage limit reached\./);
-  assert.match(result.content[0].text, /No fallback image generation was attempted\.$/);
-  assert.deepEqual(result.details, { ok: false, error: result.details.error });
+  const message = "image generation failed: CLIProxyAPI returned HTTP 429: usage limit. Image generation usage limit reached.";
+  assert.equal(result.content[0].text, `${message}\nNo fallback image generation was attempted.`);
+  assert.deepEqual(result.details, { ok: false, error: message });
   assert.equal(result.content.some((item) => item.type === "image"), false);
 });
 
@@ -113,7 +113,7 @@ test("a caller abort propagates instead of becoming a tool result", async (t) =>
   await assert.rejects(tool.execute("call-ext-4", { prompt: "x" }, controller.signal, undefined, ctx()), { name: "AbortError" });
 });
 
-test("renderers summarize the call and the result", () => {
+test("renderers summarize the call and the result", (t) => {
   const { tool } = load();
   const state = {};
   const base = { state, executionStarted: true, expanded: false, isError: false, durationMs: 12_000, invalidate() {} };
@@ -146,19 +146,23 @@ test("renderers summarize the call and the result", () => {
   );
   assert.equal(failure, "✗ boom · took 12s");
 
-  const partialState = {};
+  t.mock.timers.enable({ apis: ["Date", "setInterval"] });
+  const partialContext = { ...base, state: {}, invalidate: t.mock.fn() };
   const partial = render(
     tool.renderResult(
       { content: [{ type: "text", text: "Generating image with gpt-image-2 via CLIProxyAPI…" }], details: { ok: true } },
       { expanded: false, isPartial: true },
       theme,
-      { ...base, state: partialState },
+      partialContext,
     ),
   );
   assert.match(partial, /^Generating image with gpt-image-2 via CLIProxyAPI… 0s$/);
-  assert.ok(partialState.timer, "a running call ticks its elapsed time");
-  tool.renderResult({ content: [], details: { ok: true, path: "/x" } }, { expanded: false, isPartial: false }, theme, { ...base, state: partialState });
-  assert.equal(partialState.timer, undefined, "the timer stops with the final result");
+  t.mock.timers.tick(1000);
+  assert.ok(partialContext.invalidate.mock.callCount() > 0, "a running call requests a redraw");
+  tool.renderResult({ content: [], details: { ok: true, path: "/x" } }, { expanded: false, isPartial: false }, theme, partialContext);
+  const finalRedraws = partialContext.invalidate.mock.callCount();
+  t.mock.timers.tick(3000);
+  assert.equal(partialContext.invalidate.mock.callCount(), finalRedraws, "a completed call no longer requests redraws");
 });
 
 test("resources_discover contributes the bundled image-gen skill", async () => {

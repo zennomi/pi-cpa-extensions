@@ -6,16 +6,13 @@
  * - Non-2xx responses throw `CpaHttpError` with scope "api" and a sanitized `detail`; network errors propagate.
  * - Redirects are refused so the key is never replayed to another location.
  */
-import { CpaHttpError, requestSignal, retryAfterHeader, type CpaFetch } from "./management.ts";
+import { CpaHttpError, jsonBody, requestSignal, retryAfterHeader, type CpaFetch, type CpaRequestOptions } from "./http.ts";
 import { isRecord, nonEmptyString } from "./util.ts";
 
 export const API_TIMEOUT_MS = 120_000;
 const MAX_ERROR_DETAIL_CHARS = 400;
 
-export interface ApiOptions {
-  signal?: AbortSignal;
-  timeoutMs?: number;
-  fetchImpl?: CpaFetch;
+export interface ApiOptions extends CpaRequestOptions {
   /** Extra request headers (never `authorization`, which is derived from the key). */
   headers?: Record<string, string>;
 }
@@ -92,13 +89,6 @@ export async function cpaApiPost<T>(
     options.signal?.throwIfAborted();
     throw new CpaHttpError(response.status, "api", retryAfter, apiErrorDetail(text, [key]));
   }
-  let data: unknown;
-  try {
-    data = await response.json();
-  } catch {
-    options.signal?.throwIfAborted();
-    throw new Error("invalid JSON response");
-  }
-  options.signal?.throwIfAborted();
-  return { data: data as T, status: response.status, headers: response.headers };
+  const data = await jsonBody<T>(response, options.signal);
+  return { data, status: response.status, headers: response.headers };
 }

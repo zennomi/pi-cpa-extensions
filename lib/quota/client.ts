@@ -7,15 +7,16 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { agentDir } from "../cpa/config.ts";
 import { retryAfterMs, type CpaHttpError } from "../cpa/management.ts";
+import type { SupportedAccount } from "./adapters/adapter.ts";
 import { adapterFor } from "./adapters/index.ts";
 import { FETCH_LEASE_MS, FORCE_FLOOR_MS, MAX_BACKOFF_MS, QUOTA_TTL_MS, ROUTING_THROTTLE_MS, SHARED_POLL_MS } from "./constants.ts";
-import { accountName, discoverCredentialModels, listCredentials, listOpenAICompat, providerKey } from "./credentials.ts";
-import { formatReset, quotaFooter, renderManualResets, renderWindows } from "./render.ts";
+import { discoverCredentialModels, listCredentials, listOpenAICompat, providerKey } from "./credentials.ts";
+import { quotaFooter, renderQuotaBlocks } from "./render.ts";
 import {
-  accountFile, createSharedStore, diskAccount, diskRoutes, mergeAccount, mergeManagement, mergeRoutes, scopeId,
+  accountFile, createSharedStore, diskAccount, diskManagement, diskRoutes, mergeAccount, mergeManagement, mergeRoutes, scopeId,
   type AccountCache, type DiskAccount, type DiskManagement, type DiskRoutes, type Flight, type ProxyCache,
 } from "./store.ts";
-import type { AuthFile, CredentialModels, FooterTheme, ManualResets, ModelHint, QuotaSnapshot, QuotaStatus, Win } from "./types.ts";
+import type { CredentialModels, FooterTheme, ManualResets, ModelHint, QuotaSnapshot, QuotaStatus, Win } from "./types.ts";
 
 function joinFlight<T>(flight: Flight<T>, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
@@ -37,6 +38,15 @@ function joinFlight<T>(flight: Flight<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) onAbort();
   });
 }
+function accountFor(cache: ProxyCache, index: string): AccountCache {
+  let account = cache.accounts.get(index);
+  if (!account) {
+    account = { retryAt: 0, failures: 0 };
+    cache.accounts.set(index, account);
+  }
+  return account;
+}
+
 
 export const NO_CREDENTIALS = "NO_CRED";
 export const NO_MANAGEMENT_KEY = "NO_KEY";
@@ -68,20 +78,21 @@ export function createQuotaClient(
     return cache;
   };
   const backoff = (failures: number) => Math.min(MAX_BACKOFF_MS, QUOTA_TTL_MS * 2 ** Math.min(8, failures - 1) * (1 + random() * 0.2));
+  const retryDeadline = (failures: number, retryAfter?: string) =>
+    clock() + Math.max(backoff(failures), retryAfterMs(retryAfter, clock()) ?? 0);
   const managementFailure = async (base: string, key: string, cache: ProxyCache, error: CpaHttpError) => {
     if (error.scope !== "management" || error.status !== 429) return;
     let updated = false;
     const update = () => {
       cache.managementFailures++;
       cache.managementError = error;
-      cache.managementUntil = Math.max(cache.managementUntil, clock() + Math.max(backoff(cache.managementFailures), retryAfterMs(error.retryAfter, clock()) ?? 0));
+      cache.managementUntil = Math.max(cache.managementUntil, retryDeadline(cache.managementFailures, error.retryAfter));
       updated = true;
     };
     await store.transaction(scopeId(base, key), "management", (read, write) => {
       mergeManagement(cache, read<DiskManagement>("management"));
       update();
-      write("management", { version: 1, managementUntil: cache.managementUntil,
-        managementFailures: cache.managementFailures, managementError: cache.managementError?.message } satisfies DiskManagement);
+      write("management", diskManagement(cache));
     });
     if (!updated) update();
   };
@@ -93,20 +104,19 @@ export function createQuotaClient(
       mergeManagement(cache, read<DiskManagement>("management"));
       if (cache.managementUntil > clock()) return;
       cache.managementFailures = 0;
-      write("management", { version: 1, managementUntil: cache.managementUntil,
-        managementFailures: 0, managementError: cache.managementError?.message } satisfies DiskManagement);
+      write("management", diskManagement(cache));
     });
   };
-  const accountStatus = (cache: ProxyCache, entry?: AccountCache): QuotaStatus => {
+  const accountStatus = (cache: ProxyCache, entry: AccountCache): QuotaStatus => {
     const managementBlocked = cache.managementUntil > clock();
-    const error = managementBlocked ? cache.managementError?.message : entry?.error;
+    const error = managementBlocked ? cache.managementError?.message : entry.error;
     return {
-      checkedAt: entry?.checkedAt, error, manualResetsError: entry?.manualResetsError,
-      nextFetchAt: Math.max(entry?.retryAt ?? 0, cache.managementUntil) || undefined,
-      rateLimited: managementBlocked || entry?.rateLimited,
-      pendingElsewhere: Boolean((entry?.fetchingUntil ?? 0) > clock() && !entry?.flight),
-      retryAt: error ? Math.max(entry?.retryAt ?? 0, managementBlocked ? cache.managementUntil : 0) : undefined,
-      stale: Boolean(entry?.windows && (error || clock() - (entry.checkedAt ?? 0) >= QUOTA_TTL_MS)),
+      checkedAt: entry.checkedAt, error, manualResetsError: entry.manualResetsError,
+      nextFetchAt: Math.max(entry.retryAt, cache.managementUntil) || undefined,
+      rateLimited: managementBlocked || entry.rateLimited,
+      pendingElsewhere: Boolean((entry.fetchingUntil ?? 0) > clock() && !entry.flight),
+      retryAt: error ? Math.max(entry.retryAt, managementBlocked ? cache.managementUntil : 0) : undefined,
+      stale: Boolean(entry.windows && (error || clock() - (entry.checkedAt ?? 0) >= QUOTA_TTL_MS)),
     };
   };
 
@@ -169,7 +179,7 @@ export function createQuotaClient(
         controller.signal.throwIfAborted();
         const seen = new Set<string>();
         const routes = [...oauthRoutes, ...compatRoutes].filter(({ credential }) => {
-          const index = credential.auth_index as string;
+          const index = credential.auth_index;
           if (seen.has(index)) return false;
           seen.add(index);
           return true;
@@ -214,31 +224,28 @@ export function createQuotaClient(
     const manualResets = new Map<string, ManualResets>();
     const statuses = new Map<string, QuotaStatus>();
     for (const { credential } of routes) {
-      const index = credential.auth_index as string;
-      let entry = cache.accounts.get(index);
-      if (!entry) { entry = { retryAt: 0, failures: 0 }; cache.accounts.set(index, entry); }
+      const index = credential.auth_index;
+      const entry = accountFor(cache, index);
       if (!entry.flight) mergeAccount(entry, store.read<DiskAccount>(scope, accountFile(index)));
-      if (entry?.windows) windows.set(index, entry.windows);
-      if (entry?.manualResets) manualResets.set(index, entry.manualResets);
+      if (entry.windows) windows.set(index, entry.windows);
+      if (entry.manualResets) manualResets.set(index, entry.manualResets);
       statuses.set(index, accountStatus(cache, entry));
     }
     return { base: base.replace(/\/$/, ""), routes, windows, manualResets, statuses,
       routingPending: (cache.routeFetchingUntil ?? 0) > clock() };
   }
 
-  async function quota(base: string, key: string, cred: AuthFile, signal?: AbortSignal, force = false): Promise<void> {
+  async function quota(base: string, key: string, { credential: cred, adapter }: SupportedAccount, signal?: AbortSignal, force = false): Promise<void> {
     signal?.throwIfAborted();
     const cache = cacheFor(base, key);
-    const index = cred.auth_index as string;
+    const index = cred.auth_index;
     if (cache.routes && !cache.routes.some((r) => r.credential.auth_index === index && !r.credential.disabled)) return;
-    let entry = cache.accounts.get(index);
-    if (!entry) { entry = { retryAt: 0, failures: 0 }; cache.accounts.set(index, entry); }
-    if (entry.flight && !entry.flight.controller.signal.aborted) return joinFlight(entry.flight, signal);
+    const account = accountFor(cache, index);
+    if (account.flight && !account.flight.controller.signal.aborted) return joinFlight(account.flight, signal);
     const scope = scopeId(base, key);
     const file = accountFile(index);
     mergeManagement(cache, store.read<DiskManagement>(scope, "management"));
-    mergeAccount(entry, store.read<DiskAccount>(scope, file));
-    const account = entry;
+    mergeAccount(account, store.read<DiskAccount>(scope, file));
     const blocked = () => {
       const now = clock();
       // Non-429 retryAt is the durable admission time + TTL, shared across processes.
@@ -275,8 +282,6 @@ export function createQuotaClient(
         }
         admitted = true;
         controller.signal.throwIfAborted();
-        const adapter = adapterFor(cred);
-        if (!adapter) return;
         const wins = await adapter.fetch(base, key, cred, controller.signal);
         controller.signal.throwIfAborted();
         account.windows = wins;
@@ -311,7 +316,7 @@ export function createQuotaClient(
         account.rateLimited = error.status === 429;
         if (account.rateLimited) {
           account.failures++;
-          account.retryAt = clock() + Math.max(backoff(account.failures), retryAfterMs(error.retryAfter, clock()) ?? 0);
+          account.retryAt = retryDeadline(account.failures, error.retryAfter);
         }
         await managementFailure(base, key, cache, error);
       }
@@ -335,43 +340,22 @@ export function createQuotaClient(
     base = base.replace(/\/$/, "");
     const routes = await routing(base, key, signal, force);
     signal?.throwIfAborted();
-    const known = routes.map((r) => r.credential).filter((c) => adapterFor(c))
-      .sort((a, b) => (providerKey(a) === "claude" ? 0 : 1) - (providerKey(b) === "claude" ? 0 : 1));
+    const known = routes.flatMap(({ credential }) => {
+      const adapter = adapterFor(credential);
+      return adapter ? [{ credential, adapter }] : [];
+    }).sort((a, b) => Number(providerKey(b.credential) === "claude") - Number(providerKey(a.credential) === "claude"));
     if (!known.length) {
       const result = snapshot(base, key, routes);
       if (result.routingPending) return { blocks: ["Routing refresh pending in another session"], snapshot: result };
       throw new Error(NO_CREDENTIALS);
     }
-    for (const cred of known) {
+    for (const account of known) {
       signal?.throwIfAborted();
-      await quota(base, key, cred, signal, force);
+      await quota(base, key, account, signal, force);
     }
     signal?.throwIfAborted();
     const result = snapshot(base, key, routes);
-    const blocks: string[] = [];
-    for (const cred of known) {
-      const index = cred.auth_index as string;
-      const pk = providerKey(cred);
-      const adapter = adapterFor(cred)!;
-      const status = result.statuses?.get(index);
-      const wins = result.windows.get(index);
-      const heading = `● ${accountName(cred)} [${pk}]${adapter.verified ? "" : " (unverified)"}`;
-      blocks.push(heading + (status?.stale ? " (cached, stale)" : ""));
-      if (wins) blocks.push(...renderWindows(wins, now));
-      const resets = result.manualResets?.get(index);
-      if (resets) blocks.push(...renderManualResets(resets, now, Boolean(status?.stale || status?.manualResetsError)));
-      else if (adapter.fetchManualResets && !status?.manualResetsError) {
-        // Reload can inherit quota-only cache entries from an older extension.
-        // Show the missing metadata explicitly; never bypass admission/cooldown to fill it.
-        const refreshAt = status?.nextFetchAt;
-        const wait = refreshAt && refreshAt > now ? ` · ${formatReset(new Date(refreshAt).toISOString(), now).replace("resets", "refresh")}` : "";
-        blocks.push(`  Manual resets: n/a (pending refresh)${wait}`);
-      }
-      if (status?.manualResetsError) blocks.push(`  Manual resets unavailable: ${status.manualResetsError}`);
-      if (status?.error) blocks.push(`  failed: ${status.error}${status.retryAt ? ` · ${formatReset(new Date(status.retryAt).toISOString(), now).replace("resets", "retry")}` : ""}`);
-      else if (!wins) blocks.push("  (quota refresh pending)");
-    }
-    return { blocks, snapshot: result };
+    return { blocks: renderQuotaBlocks(result, known, now), snapshot: result };
   }
   return { routing, snapshot, collect };
 }

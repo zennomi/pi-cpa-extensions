@@ -130,6 +130,12 @@ function readManagementKeyFromToml(env: CpaEnv): string | undefined {
   return undefined;
 }
 
+function scopedJsonKey(target: string, config: Record<string, unknown> | undefined, field: "apiKey" | "managementKey"): unknown {
+  const declared = normalizeBaseUrl(config?.baseUrl);
+  return isLoopbackUrl(target) || (declared !== undefined && declared === normalizeBaseUrl(target))
+    ? config?.[field] : undefined;
+}
+
 /**
  * env (`CLIPROXYAPI_MANAGEMENT_KEY`, alias `CLI_PROXY_API_MANAGEMENT_KEY`) → cliproxyapi-quota.json
  * `managementKey` → EasyCLIProxyAPI GUI config.toml. The GUI key is loopback-only; the JSON key reaches a
@@ -138,13 +144,11 @@ function readManagementKeyFromToml(env: CpaEnv): string | undefined {
 export function resolveManagementKey(base?: string, env: CpaEnv = process.env): string | undefined {
   const target = base ?? resolveBaseUrl(env);
   const config = cpaConfig(env);
-  const loopback = isLoopbackUrl(target);
-  const configBase = normalizeBaseUrl(config?.baseUrl);
-  const jsonKeyAllowed = loopback || (configBase !== undefined && configBase === normalizeBaseUrl(target));
+
   return firstString(
     ...cpaEnvValues("CLIPROXYAPI_MANAGEMENT_KEY", env),
-    jsonKeyAllowed ? config?.managementKey : undefined,
-    loopback ? readManagementKeyFromToml(env) : undefined,
+    scopedJsonKey(target, config, "managementKey"),
+    isLoopbackUrl(target) ? readManagementKeyFromToml(env) : undefined,
   );
 }
 
@@ -170,9 +174,7 @@ export function resolveCpaConnection(env: CpaEnv = process.env): CpaConnection {
 export function resolveApiKey(base?: string, env: CpaEnv = process.env): string | undefined {
   const target = base ?? resolveBaseUrl(env);
   const provider = readJson(join(agentDir(env), PROVIDER_CONFIG_FILE));
-  const providerBase = normalizeBaseUrl(provider?.baseUrl);
-  const jsonKeyAllowed = isLoopbackUrl(target) || (providerBase !== undefined && providerBase === normalizeBaseUrl(target));
-  return firstString(...cpaEnvValues("CLIPROXYAPI_API_KEY", env), jsonKeyAllowed ? provider?.apiKey : undefined);
+  return firstString(...cpaEnvValues("CLIPROXYAPI_API_KEY", env), scopedJsonKey(target, provider, "apiKey"));
 }
 
 export interface CpaApiConnection {

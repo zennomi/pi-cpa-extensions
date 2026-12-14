@@ -90,11 +90,7 @@ const BASE = "http://mock-shared-cache";
 const KEY = "offline-management-secret";
 const digest = (text) => createHash("sha256").update(text).digest("hex");
 const scopeDir = (dir, base = BASE, key = KEY) => join(dir, digest(`${base}:${digest(key)}`));
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-};
+
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), "quota-shared-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -106,7 +102,7 @@ function setup(t) {
   const h = {
     dir, list: 0, models: 0, usage: 0, resets: 0, used: 20,
     mode: "success", retryAfter: "900", retryAfterByAuth: new Map(), usageGates: new Map(), startedByAuth: new Map(), usageGate: undefined, listGate: undefined,
-    started: deferred(), listStarted: deferred(),
+    started: Promise.withResolvers(), listStarted: Promise.withResolvers(),
     files: [{ id: "c", name: "Claude.json", provider: "claude", auth_index: C, email: "test@example.invalid",
       access_token: "do-not-persist-access-token", refresh_token: "do-not-persist-refresh-token", content: { secret: "raw-auth" } }],
     get now() { return now; }, advance(ms) { now += ms; },
@@ -167,7 +163,7 @@ async function collectInWorkers(t, count, request) {
 }
 
 async function mockServer(t) {
-  const h = { usage: 0, list: 0, models: 0, resets: 0, gate: undefined, started: deferred() };
+  const h = { usage: 0, list: 0, models: 0, resets: 0, gate: undefined, started: Promise.withResolvers() };
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -226,9 +222,9 @@ test("forced admission floor and active lease are shared between independent cli
   await h.forceFromNewClient();
   assert.equal(h.usage, 1);
   h.advance(1);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
-  h.started = deferred();
+  h.started = Promise.withResolvers();
   const pending = h.forceFromNewClient();
   await h.started.promise;
   h.advance(30_000);
@@ -261,9 +257,9 @@ test("late forced completion cannot overwrite a newer forced lease", async (t) =
   const h = setup(t);
   await h.collect(h.client());
   h.advance(30_000);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
-  h.started = deferred();
+  h.started = Promise.withResolvers();
   const slow = h.forceFromNewClient();
   await h.started.promise;
   h.advance(61_000);
@@ -368,9 +364,9 @@ test("another session returns cached quota immediately while owner refreshes, th
   const h = setup(t);
   await h.collect(h.client());
   h.advance(TTL);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
-  h.started = deferred();
+  h.started = Promise.withResolvers();
   const first = h.collect(h.client());
   await h.started.promise;
   const pending = await h.collect(h.client());
@@ -388,7 +384,7 @@ test("another session returns cached quota immediately while owner refreshes, th
 
 test("cold registry in another session returns pending, not NO_CRED, without extra HTTP", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.listGate = gate.promise;
   const first = h.collect(h.client());
   await h.listStarted.promise;
@@ -439,10 +435,10 @@ test("management 429 in A blocks B's accounts and routing, including forced regi
 test("concurrent management 429s never shorten shared cooldown; recovery resets failure count", async (t) => {
   const h = setup(t);
   h.files.push({ id: "o", name: "Other.json", provider: "claude", auth_index: O });
-  const gates = [deferred(), deferred()];
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
   for (const [i, index] of [C, O].entries()) {
     h.usageGates.set(index, gates[i].promise);
-    h.startedByAuth.set(index, deferred());
+    h.startedByAuth.set(index, Promise.withResolvers());
   }
   h.mode = "outer429";
   h.retryAfterByAuth.set(C, "3600");
@@ -496,7 +492,7 @@ test("busy live account lock never falls back to an unlocked upstream fetch", as
 
 test("late old completion cannot overwrite the next lease's successful result", async (t) => {
   const h = setup(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
   const slow = h.collect(h.client());
   await h.started.promise;
@@ -514,7 +510,7 @@ test("late old completion cannot overwrite the next lease's successful result", 
 test("cancellation persists spacing and never starts optional reset or the next account", async (t) => {
   const h = setup(t);
   h.files.push({ id: "o", name: "Other.json", provider: "claude", auth_index: O });
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   h.usageGate = gate.promise;
   const controller = new AbortController();
   const a = h.client();
@@ -588,7 +584,7 @@ test("five real forked processes make exactly one discovery and one quota reques
 test("SIGKILL mid-HTTP leaves a lease: no immediate retry; exactly one fetch at TTL", { timeout: 15_000 }, async (t) => {
   const dir = temp(t);
   const server = await mockServer(t);
-  const gate = deferred();
+  const gate = Promise.withResolvers();
   server.gate = gate.promise;
   const { proc, exited } = await child(t);
   proc.send({ dir, base: server.base, key: KEY, now: NOW });

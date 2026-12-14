@@ -4,28 +4,12 @@
  */
 import type { ImageGenResult } from "./client.ts";
 import { imageOutputHint } from "./artifact.ts";
-import type { ImageGenArgs, InputImageInfo } from "./request.ts";
+import type { ImageGenArgs } from "./request.ts";
 
-export interface ImageGenDetails {
+export type ImageGenDetails = Partial<Omit<ImageGenResult, "base64">> & {
   ok: boolean;
-  path?: string;
-  saveError?: string;
-  mimeType?: string;
-  bytes?: number;
-  width?: number;
-  height?: number;
-  model?: string;
-  operation?: string;
-  background?: string;
-  size?: string;
-  quality?: string;
-  revisedPrompt?: string;
-  inputImages?: InputImageInfo[];
-  traceId?: string;
-  imagegenRequestId?: string;
   error?: string;
-}
-
+};
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
